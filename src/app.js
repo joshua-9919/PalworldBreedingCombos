@@ -81,6 +81,7 @@ function initParentsCalculator(params) {
     const parentA = resolvePal(parentAInput.value);
     const parentB = resolvePal(parentBInput.value);
     const result = findChild(parentA?.id, parentB?.id);
+    track("use", { mode: "parents", reason: result.ok ? undefined : result.message });
     if (!result.ok) return renderError(output, result.message);
     updateQuery({ mode: "parents", parentA: parentA.slug, parentB: parentB.slug });
     if (result.choices) {
@@ -112,16 +113,25 @@ function initTargetLookup(params) {
     output.classList.remove("hidden");
     oneParentOutput?.classList.add("hidden");
     const target = resolvePal(input.value);
-    if (!target) return renderError(output, "Enter a Pal name or Paldeck number from the suggestions.");
+    if (!target) {
+      const reason = "Enter a Pal name or Paldeck number from the suggestions.";
+      track("result", { mode: "target", reason });
+      return renderError(output, reason);
+    }
     updateQuery({ mode: "target", target: target.slug });
     const pairs = parentPairs(target.id);
-    if (!pairs.length) return renderError(output, "No direct parent pairs are available for this target in the active dataset.");
+    if (!pairs.length) {
+      const reason = "No direct parent pairs are available for this target in the active dataset.";
+      track("result", { mode: "target", target: target.slug, reason });
+      return renderError(output, reason);
+    }
     const renderPairs = (showAll = false) => {
       const visiblePairs = showAll ? pairs : pairs.slice(0, 24);
       output.classList.add("result-ready");
       output.innerHTML = `<p class="result-label">Direct parent combinations</p><h3>${escapeHtml(target.name)}</h3><p class="result-count">Showing ${visiblePairs.length.toLocaleString()} of ${pairs.length.toLocaleString()} validated pairs</p><div class="pair-list">${visiblePairs.map((pair) => `<div class="pair-row"><span>${escapeHtml(pair.parentA.name)}${pair.parentAGender !== "WILDCARD" ? ` (${escapeHtml(pair.parentAGender.toLowerCase())})` : ""}</span><span>+</span><span>${escapeHtml(pair.parentB.name)}${pair.parentBGender !== "WILDCARD" ? ` (${escapeHtml(pair.parentBGender.toLowerCase())})` : ""}</span></div>`).join("")}</div>${!showAll && pairs.length > visiblePairs.length ? `<button class="button secondary result-more" type="button" data-show-all-pairs>Show all ${pairs.length.toLocaleString()} combinations</button>` : ""}${shareMarkup()}${metaMarkup()}`;
       output.querySelector("[data-show-all-pairs]")?.addEventListener("click", () => renderPairs(true));
     };
+    track("result", { mode: "target", target: target.slug, resultCount: pairs.length });
     track("calculate", { mode: "target", target: target.slug, resultCount: pairs.length });
     renderPairs();
   };
@@ -149,7 +159,11 @@ function initOneParent(params) {
     output.classList.remove("hidden");
     targetOutput?.classList.add("hidden");
     const parent = resolvePal(input.value);
-    if (!parent) return renderError(output, "Enter a Pal name or Paldeck number from the suggestions.");
+    if (!parent) {
+      const reason = "Enter a Pal name or Paldeck number from the suggestions.";
+      track("result", { mode: "one-parent", reason });
+      return renderError(output, reason);
+    }
     updateQuery({ mode: "one-parent", parent: parent.slug });
     const results = combinations().filter((combo) => combo.parentAId === parent.id || combo.parentBId === parent.id)
       .map((combo) => {
@@ -161,9 +175,14 @@ function initOneParent(params) {
           child: palsById.get(combo.childId)
         };
       });
-    if (!results.length) return renderError(output, "No validated partner results exist for this Pal in the active dataset.");
+    if (!results.length) {
+      const reason = "No validated partner results exist for this Pal in the active dataset.";
+      track("result", { mode: "one-parent", parent: parent.slug, reason });
+      return renderError(output, reason);
+    }
     output.classList.add("result-ready");
     output.innerHTML = `<p class="result-label">Partner results</p><h3>${escapeHtml(parent.name)}</h3><div class="pair-list">${results.map((item) => `<div class="pair-row"><span>${item.parentGender !== "WILDCARD" ? `${escapeHtml(item.parentGender.toLowerCase())} + ` : "+ "}${escapeHtml(item.partner.name)}${item.partnerGender !== "WILDCARD" ? ` (${escapeHtml(item.partnerGender.toLowerCase())})` : ""}</span><span>→</span><span>${escapeHtml(item.child.name)}</span></div>`).join("")}</div>${shareMarkup()}${metaMarkup()}`;
+    track("result", { mode: "one-parent", parent: parent.slug, resultCount: results.length });
     track("calculate", { mode: "one-parent", parent: parent.slug, resultCount: results.length });
   };
   input.addEventListener("change", render);
@@ -249,9 +268,17 @@ function initChain(params) {
   const render = () => {
     const targetInput = form.elements.namedItem("target");
     const target = resolvePal(targetInput.value);
-    if (!target) return renderError(output, "Enter a target Pal name or Paldeck number from the suggestions.");
+    if (!target) {
+      const reason = "Enter a target Pal name or Paldeck number from the suggestions.";
+      track("use", { mode: "chain", reason });
+      return renderError(output, reason);
+    }
     const owned = selectedOwned().map((input) => input.value);
-    if (!owned.length) return renderError(output, "Add at least one Pal you already own before building a chain.");
+    if (!owned.length) {
+      const reason = "Add at least one Pal you already own before building a chain.";
+      track("use", { mode: "chain", target: target.slug, reason });
+      return renderError(output, reason);
+    }
     localStorage.setItem("pbc-owned-pals", JSON.stringify(owned));
     const constraints = {
       excludeLegendary: form.elements.namedItem("excludeLegendary").checked,
@@ -259,6 +286,7 @@ function initChain(params) {
     };
     updateQuery({ target: target.slug, excludeLegendary: constraints.excludeLegendary ? "1" : "", excludeUnavailable: constraints.excludeUnavailable ? "1" : "" });
     const result = findShortestChain({ ownedIds: owned, targetId: target.id, constraints, pals: dataset.pals, combinations: combinations() });
+    track("use", { mode: "chain", target: target.slug, reason: result.reason || (result.ok ? undefined : result.message) });
     if (!result.ok) return renderError(output, result.message);
     output.classList.add("result-ready");
     output.innerHTML = `<p class="result-label">Shortest available chain</p><h3>${result.steps.length ? `${result.steps.length} breeding step${result.steps.length === 1 ? "" : "s"}` : "Already in your Palbox"}</h3><div class="pair-list">${result.steps.map((step) => `<div class="pair-row"><span>${escapeHtml(palsById.get(step.parentAId).name)} + ${escapeHtml(palsById.get(step.parentBId).name)}</span><span>→</span><span>${escapeHtml(palsById.get(step.childId).name)}</span></div>`).join("")}</div>${shareMarkup()}${metaMarkup()}`;
