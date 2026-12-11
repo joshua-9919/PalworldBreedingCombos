@@ -1,3 +1,32 @@
+/* production-analytics-start */
+import { analyticsTags } from "./site-settings.js";
+
+const productionBuild = false;
+
+function appendAnalyticsScript(src) {
+  const script = document.createElement("script");
+  script.async = true;
+  script.src = src;
+  document.head.appendChild(script);
+}
+
+if (productionBuild && document.documentElement.dataset.build === "production") {
+  if (analyticsTags.ga4) {
+    window.dataLayer = window.dataLayer || [];
+    window.gtag = function () { window.dataLayer.push(arguments); };
+    const gtag = window.gtag;
+    gtag("js", new Date());
+    gtag("config", analyticsTags.ga4);
+    appendAnalyticsScript("https://www.googletagmanager.com/gtag/js?id=" + analyticsTags.ga4);
+  }
+  if (analyticsTags.gtm) {
+    window.dataLayer = window.dataLayer || [];
+    window.dataLayer.push({ "gtm.start": Date.now(), event: "gtm.js" });
+    appendAnalyticsScript("https://www.googletagmanager.com/gtm.js?id=" + analyticsTags.gtm);
+  }
+}
+/* production-analytics-end */
+
 const UTM_KEYS = ["utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term"];
 const storageKey = "pbc-utm-context";
 
