@@ -39,6 +39,51 @@ for (const eventName of ["calculate", "chain", "share"]) {
 }
 if (!analytics.includes('window.pbcTrack("outbound-click"') || !analytics.includes("utm_source")) errors.push("outbound-click or UTM attribution missing");
 
+const productionBuild = home.includes('data-build="production"');
+const cspMatch = home.match(/http-equiv="Content-Security-Policy" content="([^"]*)"/);
+let headersFile = "";
+try { headersFile = await readFile(join(root, "_headers"), "utf8"); } catch { headersFile = ""; }
+const headerCsp = headersFile.match(/Content-Security-Policy:\s*(.*)/)?.[1]?.trim() ?? "";
+const scriptSrcAllow = new Set(["'self'", "'unsafe-inline'", "https://plausible.shipsolo.io", "https://www.googletagmanager.com", "https://www.clarity.ms", "https://static.cloudflareinsights.com"]);
+const connectSrcAllow = new Set(["'self'", "https://plausible.shipsolo.io", "https://www.google-analytics.com", "https://region1.google-analytics.com", "https://www.googletagmanager.com", "https://*.clarity.ms"]);
+const requiredScriptHosts = ["https://www.googletagmanager.com", "https://www.clarity.ms", "https://static.cloudflareinsights.com"];
+const requiredConnectHosts = ["https://www.google-analytics.com", "https://region1.google-analytics.com", "https://www.googletagmanager.com", "https://*.clarity.ms"];
+const directiveSources = (policy, name) => {
+  const part = policy.split(";").map((item) => item.trim()).find((item) => item === name || item.startsWith(`${name} `));
+  return part ? part.split(/\s+/).slice(1) : null;
+};
+const checkPolicy = (policy, label) => {
+  const scriptSources = directiveSources(policy, "script-src");
+  const connectSources = directiveSources(policy, "connect-src");
+  if (!scriptSources) errors.push(`${label} CSP missing script-src`);
+  if (!connectSources) errors.push(`${label} CSP missing connect-src`);
+  for (const host of requiredScriptHosts) {
+    if (!scriptSources?.includes(host)) errors.push(`${label} CSP script-src missing ${host}`);
+  }
+  for (const host of requiredConnectHosts) {
+    if (!connectSources?.includes(host)) errors.push(`${label} CSP connect-src missing ${host}`);
+  }
+  for (const source of scriptSources || []) {
+    if (!scriptSrcAllow.has(source)) errors.push(`${label} CSP script-src widens beyond analytics allowlist: ${source}`);
+  }
+  for (const source of connectSources || []) {
+    if (!connectSrcAllow.has(source)) errors.push(`${label} CSP connect-src widens beyond analytics allowlist: ${source}`);
+  }
+  for (const directive of policy.split(";").map((item) => item.trim()).filter(Boolean)) {
+    const name = directive.split(/\s+/)[0];
+    if (name !== "script-src" && name !== "connect-src" && /https?:\/\//.test(directive)) errors.push(`${label} CSP widens beyond analytics allowlist: ${directive}`);
+  }
+};
+if (productionBuild) {
+  if (!cspMatch) errors.push("production CSP meta tag missing");
+  else checkPolicy(cspMatch[1], "html");
+  if (!headerCsp) errors.push("production CSP header missing");
+  else checkPolicy(headerCsp, "_headers");
+  if (cspMatch && headerCsp && cspMatch[1] !== headerCsp) errors.push("production CSP meta and _headers differ");
+} else if (cspMatch || headerCsp) {
+  errors.push("non-production build must not emit a production CSP");
+}
+
 if (errors.length) {
   console.error("COMPLIANCE_CHECK_FAILED");
   errors.forEach((error) => console.error(`- ${error}`));
