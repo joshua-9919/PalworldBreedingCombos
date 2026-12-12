@@ -10,7 +10,10 @@ function appendAnalyticsScript(src) {
   document.head.appendChild(script);
 }
 
-if (productionBuild && document.documentElement.dataset.build === "production") {
+function loadProductionAnalytics() {
+  if (!(productionBuild && document.documentElement.dataset.build === "production")) return;
+  if (window.__pbcProductionAnalyticsLoaded) return;
+  window.__pbcProductionAnalyticsLoaded = true;
   if (analyticsTags.ga4) {
     window.dataLayer = window.dataLayer || [];
     window.gtag = function () { window.dataLayer.push(arguments); };
@@ -29,6 +32,9 @@ if (productionBuild && document.documentElement.dataset.build === "production") 
     appendAnalyticsScript("https://www.googletagmanager.com/gtm.js?id=" + analyticsTags.gtm);
   }
 }
+
+window.pbcLoadProductionAnalytics = loadProductionAnalytics;
+loadProductionAnalytics();
 /* production-analytics-end */
 
 const UTM_KEYS = ["utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term"];
