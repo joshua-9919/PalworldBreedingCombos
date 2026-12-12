@@ -19,6 +19,10 @@ if (productionBuild && document.documentElement.dataset.build === "production") 
     gtag("config", analyticsTags.ga4);
     appendAnalyticsScript("https://www.googletagmanager.com/gtag/js?id=" + analyticsTags.ga4);
   }
+  if (analyticsTags.clarity) {
+    window.clarity = window.clarity || function () { (window.clarity.q = window.clarity.q || []).push(arguments); };
+    appendAnalyticsScript("https://www.clarity.ms/tag/" + analyticsTags.clarity);
+  }
   if (analyticsTags.gtm) {
     window.dataLayer = window.dataLayer || [];
     window.dataLayer.push({ "gtm.start": Date.now(), event: "gtm.js" });
