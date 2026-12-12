@@ -48,7 +48,7 @@ const analyticsBundle = productionMode
   : `${analyticsJs.slice(0, productionAnalyticsStartAt)}${analyticsJs.slice(productionAnalyticsEndAt + productionAnalyticsEnd.length).replace(/^\n+/, "")}`;
 if (productionMode && !analyticsBundle.includes("const productionBuild = true;")) throw new Error("production analytics gate was not enabled");
 if (productionMode && !analyticsBundle.includes("from \"./site-settings.js\"")) throw new Error("production analytics bundle does not import site settings");
-if (!productionMode && /googletagmanager\.com|google-analytics\.com/.test(analyticsBundle)) throw new Error("non-production analytics bundle still contains tag hosts");
+if (!productionMode && /googletagmanager\.com|google-analytics\.com|clarity\.ms/.test(analyticsBundle)) throw new Error("non-production analytics bundle still contains tag hosts");
 const assetVersions = {
   styles: fingerprint(stylesBundle),
   app: fingerprint(appBundle),
@@ -58,7 +58,7 @@ const assetVersions = {
 const origin = "https://palworldbreedingcombos.com";
 const noindex = !productionMode;
 const productionAttribute = productionMode ? " data-build=\"production\"" : "";
-const productionCspPolicy = "script-src 'self' 'unsafe-inline' https://plausible.shipsolo.io https://www.googletagmanager.com https://*.google-analytics.com";
+const productionCspPolicy = "script-src 'self' 'unsafe-inline' https://plausible.shipsolo.io https://www.googletagmanager.com https://*.google-analytics.com https://*.clarity.ms";
 const productionCsp = productionMode
   ? `<meta http-equiv="Content-Security-Policy" content="${productionCspPolicy}">`
   : "";
