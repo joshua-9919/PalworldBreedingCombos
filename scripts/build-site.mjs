@@ -58,7 +58,7 @@ const assetVersions = {
 const origin = "https://palworldbreedingcombos.com";
 const noindex = !productionMode;
 const productionAttribute = productionMode ? " data-build=\"production\"" : "";
-const productionCspPolicy = "script-src 'self' 'unsafe-inline' https://plausible.shipsolo.io https://www.googletagmanager.com https://www.clarity.ms https://static.cloudflareinsights.com; connect-src 'self' https://plausible.shipsolo.io https://www.google-analytics.com https://region1.google-analytics.com https://www.googletagmanager.com https://*.clarity.ms";
+const productionCspPolicy = "script-src 'self' 'unsafe-inline' https://plausible.shipsolo.io https://www.googletagmanager.com https://www.clarity.ms https://scripts.clarity.ms https://static.cloudflareinsights.com; connect-src 'self' https://plausible.shipsolo.io https://www.google-analytics.com https://region1.google-analytics.com https://www.googletagmanager.com https://*.clarity.ms";
 const productionCsp = productionMode
   ? `<meta http-equiv="Content-Security-Policy" content="${productionCspPolicy}">`
   : "";

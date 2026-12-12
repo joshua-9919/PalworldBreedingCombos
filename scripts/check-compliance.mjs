@@ -44,9 +44,9 @@ const cspMatch = home.match(/http-equiv="Content-Security-Policy" content="([^"]
 let headersFile = "";
 try { headersFile = await readFile(join(root, "_headers"), "utf8"); } catch { headersFile = ""; }
 const headerCsp = headersFile.match(/Content-Security-Policy:\s*(.*)/)?.[1]?.trim() ?? "";
-const scriptSrcAllow = new Set(["'self'", "'unsafe-inline'", "https://plausible.shipsolo.io", "https://www.googletagmanager.com", "https://www.clarity.ms", "https://static.cloudflareinsights.com"]);
+const scriptSrcAllow = new Set(["'self'", "'unsafe-inline'", "https://plausible.shipsolo.io", "https://www.googletagmanager.com", "https://www.clarity.ms", "https://scripts.clarity.ms", "https://static.cloudflareinsights.com"]);
 const connectSrcAllow = new Set(["'self'", "https://plausible.shipsolo.io", "https://www.google-analytics.com", "https://region1.google-analytics.com", "https://www.googletagmanager.com", "https://*.clarity.ms"]);
-const requiredScriptHosts = ["https://www.googletagmanager.com", "https://www.clarity.ms", "https://static.cloudflareinsights.com"];
+const requiredScriptHosts = ["https://www.googletagmanager.com", "https://www.clarity.ms", "https://scripts.clarity.ms", "https://static.cloudflareinsights.com"];
 const requiredConnectHosts = ["https://www.google-analytics.com", "https://region1.google-analytics.com", "https://www.googletagmanager.com", "https://*.clarity.ms"];
 const directiveSources = (policy, name) => {
   const part = policy.split(";").map((item) => item.trim()).find((item) => item === name || item.startsWith(`${name} `));
