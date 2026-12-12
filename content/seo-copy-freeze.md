@@ -212,12 +212,16 @@ CTA: `Open the calculator`
 - Meta description: `Learn how Palworld breeding works, how parent values and special combos affect results, and how to plan practical breeding chains in Palworld 1.0.`
 - H1: `Palworld Breeding Guide`
 - Intro: `Understand the mechanics behind the calculator, then apply them to a current, versioned dataset.`
-- H2: `Start with the breeding calculator`
+- H2: `Pick the calculator for your case`
+- H2: `Two parents: see the offspring`
+- H2: `A target Pal: compare parent pairs`
+- H2: `Pals you own: build a short chain`
+- H2: `New players: read breeding basics`
+- H2: `Confirm the 1.0 dataset, then calculate`
 - H2: `How offspring are determined`
 - H2: `Special breeding combinations`
 - H2: `Planning a multi-step chain`
-- H2: `Checking data versions and changes`
-- CTA: `Test a parent pair`
+- CTA: `Choose two parents`
 
 ## `/how-to-use/` — Product walkthrough
 
