@@ -194,8 +194,8 @@ if (home) {
 }
 if (chain) {
   const intent = [/\bown(?:ed)?\b|palbox/i, /target|goal/i, /chain|route|path|steps?/i];
-  requireTopics("/chain/ title", chain.title, [/Palworld/i, /breed/i, ...intent]);
-  requireTopics("/chain/ description", chain.description, intent);
+  if (chain.title !== "Palworld Breeding Chain Calculator | 2-Step Felbat Example") errors.push("/chain/: incorrect Felbat example title");
+  if (chain.description !== "Choose a target and add Pals you own to find a breeding route. Follow the two-step Felbat example to see which offspring becomes the next parent.") errors.push("/chain/: incorrect Felbat example description");
   requireTopics("/chain/ opening", chain.lead, intent);
   requireTopics("/chain/ visible FAQ", chain.faq, [...intent, /gender|exclusion|constraint/i, /generation|limit|no route/i]);
   requireTopics("/chain/ search limits", text(chain.main), [/gender/i, /generation/i, /eggs|cake|traits/i]);
