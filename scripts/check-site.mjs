@@ -1,9 +1,45 @@
 import { readdir, readFile, stat } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 
 const root = resolve(process.argv[2] || "dist");
 const errors = [];
 const htmlFiles = [];
+const pages = new Map();
+const origin = "https://palworldbreedingcombos.com";
+
+// The generator emits static HTML. Keep schema, shared chrome, breadcrumbs,
+// calculator tabs and roster options out of editorial content assertions.
+const text = (html = "") => html.replace(/<[^>]*>/g, " ").replace(/&amp;/g, "&").replace(/&#39;/g, "'").replace(/\s+/g, " ").trim();
+function editorialMain(html) {
+  const clean = html.replace(/<!--[\s\S]*?-->/g, "").replace(/<(script|style|template)\b[^>]*>[\s\S]*?<\/\1>/gi, "");
+  const main = clean.match(/<main\b[^>]*>([\s\S]*?)<\/main>/i)?.[1] || "";
+  return main.replace(/<(header|footer|nav|form|datalist)\b[^>]*>[\s\S]*?<\/\1>/gi, "")
+    .replace(/<(p|div)\b[^>]*class="[^"]*\b(?:breadcrumb|mode-tabs)\b[^"]*"[^>]*>[\s\S]*?<\/\1>/gi, "");
+}
+function bodyLinks(main) {
+  return [...main.matchAll(/<a\b[^>]*\shref="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi)]
+    .filter((match) => text(match[2]))
+    .map((match) => match[1].replace(/&amp;/g, "&"));
+}
+function describePage(html) {
+  const head = html.match(/<head>([\s\S]*?)<\/head>/i)?.[1].replace(/<!--[\s\S]*?-->/g, "").replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "") || "";
+  const main = editorialMain(html);
+  const single = (source, pattern) => {
+    const matches = [...source.matchAll(pattern)];
+    return matches.length === 1 ? text(matches[0][1]) : "";
+  };
+  return {
+    html, main, links: bodyLinks(main),
+    title: single(head, /<title>([\s\S]*?)<\/title>/gi),
+    description: single(head, /<meta\b[^>]*name="description"[^>]*content="([^"]*)"[^>]*>/gi),
+    canonical: single(head, /<link\b[^>]*rel="canonical"[^>]*href="([^"]*)"[^>]*>/gi),
+    robots: single(head, /<meta\b[^>]*name="robots"[^>]*content="([^"]*)"[^>]*>/gi),
+    ogUrl: single(head, /<meta\b[^>]*property="og:url"[^>]*content="([^"]*)"[^>]*>/gi),
+    h1: single(main, /<h1\b[^>]*>([\s\S]*?)<\/h1>/gi),
+    lead: text(main.match(/<p\b[^>]*class="lede"[^>]*>([\s\S]*?)<\/p>/i)?.[1]),
+    faq: text([...main.matchAll(/<details\b[^>]*>([\s\S]*?)<\/details>/gi)].map((match) => match[1]).join(" "))
+  };
+}
 
 async function walk(dir) {
   for (const entry of await readdir(dir)) {
@@ -17,6 +53,8 @@ async function walk(dir) {
 await walk(root);
 for (const file of htmlFiles) {
   const html = await readFile(file, "utf8");
+  const route = `/${relative(root, file).split(sep).join("/").replace(/index\.html$/, "")}`;
+  pages.set(route, describePage(html));
   for (const required of ["<title>", "name=\"description\"", "name=\"robots\"", "property=\"og:title\"", "property=\"og:description\"", "property=\"og:image\"", "name=\"twitter:image\""]) {
     if (!html.includes(required)) errors.push(`${file}: missing ${required}`);
   }
@@ -59,15 +97,139 @@ for (const required of ["robots.txt", "sitemap.xml", "_redirects", "404.html", "
 if (!redirects.includes("Cloudflare Bulk Redirects") || !redirects.includes("does not support domain-level matching")) errors.push("Cloudflare host redirect handoff missing");
 
 const interactiveRoutes = ["/", "/combos/", "/chain/"];
-for (const route of interactiveRoutes) {
-  const file = route === "/" ? join(root, "index.html") : join(root, route.slice(1), "index.html");
-  const html = await readFile(file, "utf8");
-  if (!html.includes("data-dataset-url") || !html.includes("/assets/app.js")) errors.push(`${file}: interactive route missing dataset/app bootstrap`);
+const staticRoutes = ["/palcalc/", "/how-to-use/", "/guide/", "/guide/breeding-basics/", "/data-sources/", "/about/", "/contact/", "/privacy/", "/terms/", "/disclaimer/", "/guide/breeding-formula/"];
+for (const route of [...interactiveRoutes, ...staticRoutes]) {
+  const page = pages.get(route);
+  if (!page) { errors.push(`missing generated route ${route}`); continue; }
+  const { html } = page;
+  if (interactiveRoutes.includes(route)) {
+    if (!html.includes("data-dataset-url") || !html.includes("/assets/app.js")) errors.push(`${route}: interactive route missing dataset/app bootstrap`);
+  } else if (html.includes('data-dataset-url=') || html.includes('/assets/app.js')) {
+    errors.push(`${route}: non-tool route should not bootstrap the dataset app`);
+  }
 }
-for (const route of ["/how-to-use/", "/guide/", "/guide/breeding-basics/", "/data-sources/", "/about/", "/contact/", "/privacy/", "/terms/", "/disclaimer/", "/guide/breeding-formula/"]) {
-  const file = join(root, route.slice(1), "index.html");
-  const html = await readFile(file, "utf8");
-  if (html.includes('data-dataset-url=') || html.includes('/assets/app.js')) errors.push(`${file}: non-tool route should not bootstrap the dataset app`);
+
+const home = pages.get("/");
+const chain = pages.get("/chain/");
+const guide = pages.get("/palcalc/");
+const production = home?.html.includes('data-build="production"');
+const palcalcUrl = `${origin}/palcalc/`;
+const sitemapLocations = [...sitemap.matchAll(/<loc>\s*([^<]+?)\s*<\/loc>/g)].map((match) => match[1]);
+if (production) {
+  if (sitemapLocations.filter((url) => url === palcalcUrl).length !== 1) errors.push("/palcalc/: expected exactly one production sitemap entry");
+} else if (sitemapLocations.length) {
+  errors.push("non-production sitemap must be empty");
+}
+
+function requireTopics(label, value, patterns) {
+  for (const pattern of patterns) {
+    if (!pattern.test(value)) errors.push(`${label}: missing topic ${pattern}`);
+  }
+}
+if (guide) {
+  for (const field of ["title", "h1", "description", "canonical"]) {
+    if (!guide[field]) { errors.push(`/palcalc/: expected one nonempty ${field}`); continue; }
+    for (const [route, page] of pages) {
+      if (route !== "/palcalc/" && guide[field].toLowerCase() === page[field].toLowerCase()) errors.push(`/palcalc/: duplicate ${field} with ${route}`);
+    }
+  }
+  if (guide.canonical !== palcalcUrl || guide.ogUrl !== palcalcUrl) errors.push(`/palcalc/: canonical and og:url must be ${palcalcUrl}`);
+  if (guide.robots !== (production ? "index,follow" : "noindex,nofollow")) errors.push("/palcalc/: incorrect robots metadata for build mode");
+  for (const field of ["title", "h1", "description"]) requireTopics(`/palcalc/ ${field}`, guide[field], [/\bPalCalc\b/i]);
+  if (!guide.links.includes("https://github.com/tylercamp/palcalc")) errors.push("/palcalc/: missing upstream project link in main content");
+  requireTopics("/palcalc/ decision guide", text(guide.main), [/browser/i, /independent|unofficial|not affiliated/i, /pinned|revision/i, /dataset|breeding tables/i, /parent/i, /offspring|child/i]);
+  requireTopics("/palcalc/ troubleshooting", guide.faq, [/version|patch|revision/i, /gender|variant|exclusion/i]);
+}
+
+// A preselected example URL is not a substitute for a clean contextual link.
+// Fragments are allowed only if they resolve on the generated destination.
+const guides = ["/how-to-use/", "/guide/breeding-basics/"];
+const requiredLinks = new Map([
+  ["/", ["/palcalc/", "/guide/breeding-basics/", "/chain/"]],
+  ["/palcalc/", ["/", ...guides]],
+  ["/how-to-use/", ["/palcalc/"]],
+  ["/guide/breeding-basics/", ["/palcalc/", "/"]],
+  ["/guide/", guides],
+  ["/chain/", ["/", ...guides]],
+  ["/combos/", guides]
+]);
+function linkProblem(links, destination, unique = false) {
+  const matches = links.filter((href) => href.split("#")[0] === destination);
+  if (!matches.length) return "missing contextual link";
+  if (unique && matches.length > 1) return "redundant contextual links";
+  const target = pages.get(destination);
+  if (!target) return "missing generated destination";
+  for (const href of matches) {
+    const fragment = href.split("#")[1];
+    if (fragment && !target.html.includes(`id="${fragment}"`)) return `missing fragment #${fragment}`;
+  }
+}
+for (const [route, destinations] of requiredLinks) {
+  const page = pages.get(route);
+  if (!page) continue;
+  for (const destination of destinations) {
+    const unique = ["/guide/", "/chain/", "/combos/"].includes(route) && guides.includes(destination);
+    const problem = linkProblem(page.links, destination, unique);
+    if (problem) errors.push(`${route}: ${problem} to ${destination}`);
+  }
+}
+
+// Negative control: remove only the article link, leaving the real shared
+// navigation and footer intact. Never modify the generated files on disk.
+if (chain) {
+  const navOnly = chain.html.replace(/<main\b[^>]*>[\s\S]*?<\/main>/i, (main) => main.replaceAll('href="/how-to-use/"', 'data-removed-link="/how-to-use/"'));
+  if (linkProblem(describePage(navOnly).links, "/how-to-use/") !== "missing contextual link") {
+    errors.push("contextual link negative control failed: shared navigation must not satisfy /chain/ → /how-to-use/");
+  }
+}
+
+if (home) {
+  const identity = "Palworld Breeding Calculator 1.0";
+  if (home.h1 !== identity || !/^Palworld Breeding Calculator 1\.0(?:\s|$)/.test(home.title)) errors.push(`/: title and H1 must retain ${identity}`);
+  const lookups = [/parent/i, /offspring|child|egg/i, /target/i, /partner|one parent/i, /chain|route/i];
+  requireTopics("/ search description", home.description, [/Palworld 1\.0 breeding calculator/i, ...lookups]);
+  requireTopics("/ visible FAQ", home.faq, [/Palworld 1\.0 breeding calculator/i, /game (?:data|version)|roster/i, ...lookups]);
+  const formAt = home.html.indexOf("data-parents-form");
+  if (formAt < 0 || formAt > home.html.indexOf('href="/palcalc/"', home.html.indexOf("<main"))) errors.push("/: parent calculator must precede the PalCalc guide link");
+}
+if (chain) {
+  const intent = [/\bown(?:ed)?\b|palbox/i, /target|goal/i, /chain|route|path|steps?/i];
+  requireTopics("/chain/ title", chain.title, [/Palworld/i, /breed/i, ...intent]);
+  requireTopics("/chain/ description", chain.description, intent);
+  requireTopics("/chain/ opening", chain.lead, intent);
+  requireTopics("/chain/ visible FAQ", chain.faq, [...intent, /gender|exclusion|constraint/i, /generation|limit|no route/i]);
+  requireTopics("/chain/ search limits", text(chain.main), [/gender/i, /generation/i, /eggs|cake|traits/i]);
+}
+
+// Resolve the published example against the actual generated data rather
+// than pinning display names, a README revision or a particular sentence.
+if (production && guide && chain) {
+  const dataFile = join(root, "assets/dataset.json");
+  const dataset = JSON.parse(await readFile(dataFile, "utf8"));
+  const revision = dataset.manifest?.sourceRevision;
+  if (!revision || !text(guide.main).includes(revision)) errors.push("/palcalc/: active source revision missing from guide");
+  const examples = guide.links.filter((href) => href.startsWith("/")).map((href) => new URL(href, origin));
+  const pair = examples.find((url) => url.pathname === "/" && url.searchParams.get("mode") === "parents");
+  const reverse = examples.find((url) => url.pathname === "/combos/" && url.searchParams.has("target"));
+  const bySlug = new Map(dataset.pals.map((pal) => [pal.slug, pal]));
+  const parentA = bySlug.get(pair?.searchParams.get("parentA"));
+  const parentB = bySlug.get(pair?.searchParams.get("parentB"));
+  const child = bySlug.get(reverse?.searchParams.get("target"));
+  const unrestricted = (row) => row.parentAGender === "WILDCARD" && row.parentBGender === "WILDCARD";
+  if (!parentA || !parentB || !child || !dataset.combinations.some((row) => unrestricted(row) && row.childId === child.id
+    && ((row.parentAId === parentA.id && row.parentBId === parentB.id) || (row.parentAId === parentB.id && row.parentBId === parentA.id)))) {
+    errors.push("/palcalc/: worked pair and reverse lookup must agree with the generated dataset");
+  } else {
+    const lists = (page) => [...page.main.matchAll(/<ol\b[^>]*>([\s\S]*?)<\/ol>/gi)].map((match) => text(match[1]));
+    const includesPair = (value) => [parentA, parentB, child].every((pal) => value.includes(pal.name));
+    if (!lists(guide).some(includesPair)) errors.push("/palcalc/: missing worked example instructions for the linked pair");
+    const byId = new Map(dataset.pals.map((pal) => [pal.id, pal]));
+    const starters = [parentA.id, parentB.id];
+    const followUps = dataset.combinations.filter((row) => unrestricted(row) && !starters.includes(row.childId) && row.childId !== child.id
+      && ((row.parentAId === child.id && starters.includes(row.parentBId)) || (row.parentBId === child.id && starters.includes(row.parentAId))));
+    const workedRoute = lists(chain).some((value) => includesPair(value) && followUps.some((row) => value.includes(byId.get(row.childId).name)));
+    if (!workedRoute) errors.push("/chain/: missing dataset-backed worked route using the first offspring as a later parent");
+  }
 }
 
 if (errors.length) {
