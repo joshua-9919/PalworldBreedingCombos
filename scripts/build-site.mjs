@@ -191,6 +191,92 @@ const chainBody = () => `<section class="page-hero shell"><p class="breadcrumb">
 
 const prosePage = (heading, lead, sections) => `<section class="page-hero shell"><p class="breadcrumb"><a href="/">Calculator</a> / ${escapeHtml(heading)}</p><h1>${escapeHtml(heading)}</h1><p class="lede">${escapeHtml(lead)}</p></section><section class="content-page"><article class="shell prose">${sections}</article></section>`;
 
+// Publish guide examples only when the direct table and reverse lookup agree.
+function buildGuidePairs({ pals, combinations, specialCombinations }) {
+  if (!combinations) return null;
+  const byId = new Map(pals.map((pal) => [pal.id, pal]));
+  const named = (name) => pals.find((pal) => pal.name === name);
+  const pairKey = (a, b) => [a, b].sort().join(":");
+  const specialKeys = new Set(specialCombinations.map((row) => pairKey(row.parentAId, row.parentBId)));
+
+  function lookup(first, second, expectedChild = null) {
+    if (!first?.breedable || !second?.breedable || first.id === second.id) return null;
+    const [a, b] = [first.id, second.id].sort();
+    if (!expectedChild && specialKeys.has(pairKey(a, b))) return null;
+    const matches = combinations.filter((row) => row.parentAId === a && row.parentBId === b);
+    if (matches.length !== 1) return null;
+    const row = matches[0];
+    if (row.parentAGender !== "WILDCARD" || row.parentBGender !== "WILDCARD") return null;
+    const child = byId.get(row.childId);
+    if (!child || (expectedChild && child.id !== expectedChild.id)) return null;
+    const reverse = buildParentPairs({ targetId: child.id, pals, combinations });
+    if (!reverse.some((pair) => pair.parentAId === a && pair.parentBId === b
+      && pair.parentAGender === "WILDCARD" && pair.parentBGender === "WILDCARD")) return null;
+    return {
+      first: escapeHtml(first.name), second: escapeHtml(second.name), child: escapeHtml(child.name),
+      firstNo: escapeHtml(first.paldexNo), secondNo: escapeHtml(second.paldexNo)
+    };
+  }
+
+  const ordinary = lookup(named("Lamball"), named("Nitewing"));
+  if (!ordinary) return null;
+  for (const row of specialCombinations) {
+    const child = byId.get(row.childId);
+    if (!child || row.childId === row.parentAId || row.childId === row.parentBId) continue;
+    const special = lookup(byId.get(row.parentAId), byId.get(row.parentBId), child);
+    if (special) return { ordinary, special };
+  }
+  // Some full-table imports do not carry a separate special-pair index.
+  // Check the known Shadowbeak exception against both directions of that table.
+  if (!specialCombinations.length) {
+    const child = named("Shadowbeak");
+    const special = child && lookup(named("Kitsun"), named("Astegon"), child);
+    if (special) return { ordinary, special };
+  }
+  return null;
+}
+
+const guidePairs = fixtureMode ? null : buildGuidePairs(dataset);
+if (productionMode && !guidePairs) throw new Error("The breeding guide examples do not match the active pair data");
+const guideBody = prosePage(
+  "Palworld Breeding Guide",
+  "Understand the mechanics behind the calculator, then apply them to a current, versioned dataset.",
+  `<h2>How does Palworld choose the offspring?</h2>
+  <p>For most pairs of different species, Palworld uses the parents’ hidden breeding values, also called breeding power, to determine which species hatches. A special combination can override that usual rule. Two breedable Pals of the same species and variant produce that species and variant.</p>
+  <p>This Palworld 1.0 breeding guide uses the same breeding records as the calculator. The site looks up the recorded offspring rather than guessing from an unverified formula. The examples predict the species, not the individual traits of the Pal that hatches.</p>
+  <p>New to the Breeding Farm? <a href="/guide/breeding-basics/">Palworld Breeding for Beginners</a> explains Pals, parents, Cake, eggs, the Palbox and breeding chains.</p>
+
+  <h2>An ordinary pair: from parents to offspring</h2>
+  ${guidePairs ? `<div class="short-answer"><strong>Ordinary pair</strong><p>${guidePairs.ordinary.first} + ${guidePairs.ordinary.second} → ${guidePairs.ordinary.child}</p></div>
+  <p>Start with <strong>${guidePairs.ordinary.first}</strong> (Paldeck #${guidePairs.ordinary.firstNo}) and <strong>${guidePairs.ordinary.second}</strong> (Paldeck #${guidePairs.ordinary.secondNo}). This pair follows the usual breeding-power rule. The expected offspring is <strong>${guidePairs.ordinary.child}</strong>.</p>
+  <p>Try reversing the two parent fields. You should still see ${guidePairs.ordinary.child}: the order in which you enter the parents does not change the pair. You can also work backward from ${guidePairs.ordinary.child} and look for both parents in its list of direct combinations.</p>` : `<p>This preview does not contain a validated ordinary example. Normal breeding results require the full breeding table.</p>`}
+
+  <h2>When a special pair overrides the usual rule</h2>
+  ${guidePairs ? `<div class="short-answer"><strong>Special combination</strong><p>${guidePairs.special.first} + ${guidePairs.special.second} → ${guidePairs.special.child}</p></div>
+  <p>Pair <strong>${guidePairs.special.first}</strong> with <strong>${guidePairs.special.second}</strong>. The game assigns <strong>${guidePairs.special.child}</strong> to this exact combination. That explicit result takes precedence over the usual breeding-power rule, so a prediction based on the parents’ values alone can miss it.</p>
+  <p>The exception belongs to the pair, not to either parent on its own. If you replace one parent, check the new combination separately. Both examples can appear as <strong>versioned lookup</strong> in the calculator because it reads the final offspring from the same table.</p>` : `<p>Some exact parent combinations have a specified offspring that takes precedence over the usual breeding-power rule. A validated game example is unavailable in this preview.</p>`}
+  <p>Some combinations also depend on parent genders. If the calculator shows <strong>Gender-dependent offspring</strong>, read the row that matches the genders of your two Pals. Swapping the input fields is not the same as changing which species is male or female.</p>
+
+  <h2>What to check if your result differs</h2>
+  <ol class="breeding-steps">
+    <li><strong>Match both parents and their variants.</strong> Select each English name or Paldeck number from the suggestions. Check the full name, including any variant suffix, against the Pals in your Breeding Farm.</li>
+    <li><strong>Check the exact combination.</strong> A special pair can override a prediction based on breeding power. Compare any gender notes and look for the same two parents under the expected child in <a href="/combos/">All Combos</a>. Expand the list if needed.</li>
+    <li><strong>Compare game versions.</strong> If an older Pal World breeding guide shows a different child, check which patch it describes. Compare the game version on your result with your save. The 1.0 label does not establish support for every later patch.</li>
+    <li><strong>Check the data revision.</strong> The strip below shows the game version, verification status and updated date. Compare the result’s dataset version, generated date and source revision with <a href="/data-sources/">Data Sources</a>. Review the known gaps before spending Cake. Cross-checking source tables does not mean every pair was tested in-game.</li>
+  </ol>
+  <p><strong>No validated result</strong> means the active data cannot provide an answer for that selection. Check whether both parents are breedable and available in the roster. A missing record is not a reason to substitute an estimated child.</p>
+
+  <h2>Check your own pair in the calculator</h2>
+  <p>Start with the parents you have or the Pal you want to hatch. The homepage calculator offers both paths.</p>
+  <div class="mode-guide-grid">
+    <article><h3>Parents → Child</h3><p>Select <strong>Parent 1</strong> and <strong>Parent 2</strong> by English name or Paldeck number, then select <strong>Calculate offspring</strong>. Read the expected offspring and the version details beneath it.</p></article>
+    <article><h3>Target → Parents</h3><p>Choose this tab to open All Combos. Select the species you want in <strong>Target Pal</strong>, then select <strong>Find parent combinations</strong>. Compare the direct parent pairs with the Pals you own.</p></article>
+  </div>
+  <p><a class="button primary" href="/#calculator">Choose two parents in the calculator</a></p>
+  <p>Need a walkthrough? <a href="/how-to-use/">How to Use</a> explains each mode step by step.</p>
+  <p>If you cannot make a direct pair with your current Palbox, the <a href="/chain/">Chain Planner</a> can build a short breeding chain. Add the Pals you own, set your limits and select <strong>Build my shortest chain</strong>. The planner searches validated combinations using your locally selected Pals. An offspring from one step can become a parent in the next. The planner skips gender-specific combinations, so check those separately in the direct lookup.</p>`
+);
+
 const palcalcHeading = "PalCalc or a browser breeding calculator?";
 const palcalcBody = prosePage(
   palcalcHeading,
@@ -305,7 +391,7 @@ const pages = [
   ["/chain/", document({ path:"/chain/", title:"Palworld Breeding Chain Calculator | 2-Step Felbat Example", description:"Choose a target and add Pals you own to find a breeding route. Follow the two-step Felbat example to see which offspring becomes the next parent.", active:"chain", interactive:true, body:chainBody(), schema:graph(webApp("Palworld Breeding Chain Calculator", `${origin}/chain/`), chainFaq, breadcrumbs("/chain/", "Chain Planner")) })],
   ["/palcalc/", document({ path:"/palcalc/", title:"PalCalc vs. Browser Breeding Calculator – Palworld 1.0", description:"Looking for PalCalc? Find the upstream GitHub project, compare it with this independent browser lookup and try a parent pair using pinned Palworld 1.0 data.", active:"guide", body:palcalcBody, schema:graph(article(palcalcHeading, "/palcalc/"), breadcrumbs("/palcalc/", "PalCalc Guide")) })],
   ["/how-to-use/", document({ path:"/how-to-use/", title:"How to Use the Palworld Breeding Calculator", description:"Learn how to use the Palworld breeding calculator, reverse combo lookup and Chain Planner with step-by-step examples for Palworld 1.0.", active:"how-to", body:howToBody, schema:graph(howToSchema, breadcrumbs("/how-to-use/", "How to Use")) })],
-  ["/guide/", document({ path:"/guide/", title:"Palworld Breeding Guide 1.0 – Combos, Chains & Data", description:"Learn how Palworld breeding works, how parent values and special combos affect results, and how to plan practical breeding chains in Palworld 1.0.", active:"guide", body:prosePage("Palworld Breeding Guide","Understand the mechanics behind the calculator, then apply them to a current, versioned dataset.",`<h2>Pick the calculator for your case</h2><p>Use this Palworld breeding guide to pick the case you already have, then open the matching calculator on this site. Two parents, a target Pal, and Pals you own each have one path below. If you are new to the calculator itself, the <a href="/how-to-use/">How to Use</a> page walks through each mode step by step.</p><h2>Two parents: see the offspring</h2><p>When you have a pair, <a href="/#calculator">Choose two parents</a> on the breeding calculator. It shows the offspring for that pair, including special-combination handling, with the dataset version on the result.</p><h2>A target Pal: compare parent pairs</h2><p>When you know the Pal you want, <a href="/combos/">Find parents for this Pal</a> and compare parent pairs in the result on this site.</p><h2>Pals you own: build a short chain</h2><p>When the route should start from your Palbox, <a href="/chain/">Build my shortest chain</a> from Pals you own. The planner uses the Pals you select in this browser and the limits you set.</p><h2>New players: read breeding basics</h2><p>Start with <a href="/guide/breeding-basics/">Palworld Breeding for Beginners</a> for a plain-English explanation of Pals, parents, Cake, eggs, Palbox and breeding chains.</p><h2>Confirm the 1.0 dataset, then calculate</h2><p>Confirm the Palworld 1.0 dataset before you calculate. The strip on this page shows the game version, verification status, and updated date. Review <a href="/data-sources/">Data Sources</a> for the dataset version, generated date, and source revision, then use the path you picked. Always review Data Sources before relying on a result.</p><h2>How offspring are determined</h2><p>Normal breeding rules and special combinations must match the active game-data revision. This site does not publish an unverified formula as fact.</p><h2>Special breeding combinations</h2><p>Some parent pairs have explicit outcomes that take precedence over a normal rank-based result. The active lookup table preserves those outcomes and any required parent genders.</p><h2>Planning a multi-step chain</h2><p>The Chain Planner starts from locally selected Pals and searches validated combinations.</p>`), schema:graph(article("Palworld Breeding Guide", "/guide/"), breadcrumbs("/guide/", "Breeding Guide")) })],
+  ["/guide/", document({ path:"/guide/", title:"Palworld Breeding Guide 1.0 – Combos, Chains & Data", description:"Learn how Palworld breeding works, how parent values and special combos affect results, and how to plan practical breeding chains in Palworld 1.0.", active:"guide", body:guideBody, schema:graph(article("Palworld Breeding Guide", "/guide/"), breadcrumbs("/guide/", "Breeding Guide")) })],
   ["/guide/breeding-basics/", document({ path:"/guide/breeding-basics/", title:"Palworld Breeding for Beginners – Pals, Cake & Eggs", description:"A plain-English Palworld breeding guide explaining Pals, parents, Cake, eggs, Palbox, target Pals and breeding chains before you use a calculator.", active:"guide", body:prosePage("Palworld Breeding for Beginners","New to Palworld? Learn the few game terms you need, then choose the calculator mode that matches your goal.",`<div class="short-answer"><strong>Short answer</strong><p>Palworld is an open-world survival and crafting game built around creatures called Pals. In breeding, two Pals act as parents and produce an egg. The species inside depends on the parent combination, so players use a calculator to predict the child or work backward from a Pal they want.</p></div><h2>What kind of game is Palworld?</h2><p>Players explore an open world, catch creatures called Pals, build bases, gather resources and use Pals in combat or base work. Breeding is one part of that larger game. The <a href="https://store.steampowered.com/app/1623730/Palworld/">official store overview</a> introduces the survival, building, production and breeding features.</p><h2>How Palworld breeding works in plain English</h2><ol class="breeding-steps"><li><strong>Choose two Pals as parents.</strong> These are the two creatures you place in the Breeding Farm.</li><li><strong>Provide Cake.</strong> Cake is the in-game item used by the breeding process.</li><li><strong>Wait for an egg.</strong> The parent combination determines which species the egg can produce.</li><li><strong>Incubate the egg.</strong> The egg becomes the offspring, or child Pal.</li></ol><p>You do not need to memorize the hidden breeding rules. Start with what you know: two parents, one target Pal, or the Pals already available in your save.</p><h2>Beginner glossary</h2><dl class="term-glossary"><div><dt>Pal</dt><dd>A creature you can catch, use in battle, assign to base work or use for breeding.</dd></div><div><dt>Parent</dt><dd>One of the two Pals placed in the Breeding Farm.</dd></div><div><dt>Offspring or child</dt><dd>The Pal that comes from the egg.</dd></div><div><dt>Target Pal</dt><dd>The species you want the egg to produce.</dd></div><div><dt>Parent combination</dt><dd>A specific pair of Pals and the child that pair can produce.</dd></div><div><dt>Palbox</dt><dd>The Pals you already own and can choose from in your save.</dd></div><div><dt>Cake</dt><dd>The in-game item used for breeding.</dd></div><div><dt>Breeding chain</dt><dd>Several breeding steps where one child becomes a parent in the next step.</dd></div><div><dt>Legendary Pal</dt><dd>A rare, late-game Pal that a newer save may not have yet.</dd></div><div><dt>Data version</dt><dd>The game roster and breeding data used by this calculator.</dd></div></dl><h2>Which calculator mode should I use?</h2><div class="mode-guide-grid"><article><h3>I have two parents</h3><p>Open the <a href="/#calculator">Parents → Child calculator</a> to see which Pal they produce.</p></article><article><h3>I want a specific Pal</h3><p>Open <a href="/combos/">Target → Parents</a> to see direct parent combinations.</p></article><article><h3>I only know one parent</h3><p>Use <a href="/combos/?mode=one-parent">One Parent</a> to explore possible partners and children.</p></article><article><h3>I want to use Pals I own</h3><p>Open the <a href="/chain/">Chain Planner</a> to build a route from your Palbox.</p></article></div><h2>Why can an old guide show a different result?</h2><p>The roster, exceptions or source data may belong to another game version. Check the version and verification details shown beside a result before spending Cake. See <a href="/data-sources/">Data Sources and Version History</a> for the current boundary.</p><p>If a guide mentions PalCalc, <a href="/palcalc/">compare PalCalc with this browser calculator</a> to understand where the breeding data comes from and which tool to open.</p><h2>Beginner questions</h2><details open><summary>Do I need to understand the breeding formula?</summary><p>No. Choose the workflow that matches what you know and let the calculator search the current dataset.</p></details><details><summary>Does Palbox mean I must upload my save?</summary><p>No. On this site, you manually select Pals you already own. The list stays in this browser and is not uploaded.</p></details><details><summary>Is the shortest chain always the easiest?</summary><p>Not always. A short route may still use rare parents, so apply the available exclusions and check each step against your save.</p></details><details><summary>Is this an official Palworld website?</summary><p>No. This is an independent, unofficial fan-made calculator and is not affiliated with or endorsed by Pocketpair.</p></details>`), schema:graph(article("Palworld Breeding for Beginners", "/guide/breeding-basics/"), beginnerFaq, breadcrumbs("/guide/breeding-basics/", "Breeding for Beginners")) })],
   ["/guide/breeding-formula/", document({ path:"/guide/breeding-formula/", title:"Palworld Breeding Formula – Power, Rounding & Exceptions", description:"Understand why breeding power, rounding and special combinations require versioned source data.", active:"guide", body:prosePage("How the Palworld Breeding Formula Works","The production formula and examples remain blocked until the launch dataset and source revision are verified.",`<div class="notice">Data validation required: this development build does not publish an unverified normal breeding formula.</div><h2>The normal breeding calculation</h2><p>The implementation will be enabled only from reviewed source evidence.</p><h2>Special combinations override the formula</h2><p>Validated special pairs are represented explicitly in the Data Contract.</p><h2>Why two calculators can disagree</h2><p>They may use different game versions, source revisions, exceptions, or rounding rules.</p>`), schema:graph(article("How the Palworld Breeding Formula Works", "/guide/breeding-formula/"), breadcrumbs("/guide/breeding-formula/", "Breeding Formula")) })],
   ["/data-sources/", document({ path:"/data-sources/", title:"Palworld Breeding Data Sources & Version History", description:"Review the game version, dataset revision, verification state and known gaps behind this calculator.", body:prosePage(
