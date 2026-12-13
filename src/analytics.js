@@ -1,17 +1,21 @@
+let activeTags = {};
+
 /* production-analytics-start */
 import { analyticsTags } from "./site-settings.js";
 
 const productionBuild = false;
 
-function appendAnalyticsScript(src) {
+function appendAnalyticsScript(src, attributes = {}) {
   const script = document.createElement("script");
   script.async = true;
   script.src = src;
+  for (const [name, value] of Object.entries(attributes)) script.setAttribute(name, value);
   document.head.appendChild(script);
 }
 
 function loadProductionAnalytics() {
   if (!(productionBuild && document.documentElement.dataset.build === "production")) return;
+  activeTags = analyticsTags;
   if (window.__pbcProductionAnalyticsLoaded) return;
   window.__pbcProductionAnalyticsLoaded = true;
   if (analyticsTags.ga4) {
@@ -31,9 +35,26 @@ function loadProductionAnalytics() {
     window.dataLayer.push({ "gtm.start": Date.now(), event: "gtm.js" });
     appendAnalyticsScript("https://www.googletagmanager.com/gtm.js?id=" + analyticsTags.gtm);
   }
+  if (analyticsTags.cloudflare) {
+    const token = analyticsTags.cloudflare;
+    appendAnalyticsScript("https://static.cloudflareinsights.com/beacon.min.js", {
+      "data-cf-beacon": JSON.stringify({ token })
+    });
+  }
+  if (analyticsTags.plausible?.src && analyticsTags.plausible.domain) {
+    window.plausible = window.plausible || function () {
+      (window.plausible.q = window.plausible.q || []).push(arguments);
+    };
+    window.plausible.init = window.plausible.init || function (options) {
+      window.plausible.o = options || {};
+    };
+    window.plausible.init();
+    appendAnalyticsScript(analyticsTags.plausible.src, {
+      "data-domain": analyticsTags.plausible.domain
+    });
+  }
 }
 
-window.pbcLoadProductionAnalytics = loadProductionAnalytics;
 loadProductionAnalytics();
 /* production-analytics-end */
 
@@ -63,7 +84,14 @@ window.pbcTrack = (name, props = {}) => {
   const eventProps = Object.fromEntries(Object.entries({ ...context, ...props })
     .filter(([, value]) => value !== undefined && value !== null && value !== "")
     .slice(0, 12));
-  if (typeof window.plausible === "function") window.plausible(name, { props: eventProps });
+  if (activeTags.ga4 && typeof window.gtag === "function") window.gtag("event", name, eventProps);
+  if (activeTags.clarity && typeof window.clarity === "function") {
+    window.clarity("event", name);
+    window.clarity("set", "funnel_step", name);
+  }
+  if (activeTags.plausible?.src && activeTags.plausible.domain && typeof window.plausible === "function") {
+    window.plausible(name, { props: eventProps });
+  }
 };
 
 document.addEventListener("click", (event) => {
