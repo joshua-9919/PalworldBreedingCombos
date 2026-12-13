@@ -310,8 +310,6 @@ function initChain(params) {
 }
 
 async function start() {
-  const loadProductionAnalytics = window.pbcLoadProductionAnalytics;
-  loadProductionAnalytics?.();
   if (!document.querySelector("[data-parents-form], [data-target-select], [data-one-parent], [data-chain-form]")) return;
   try {
     const response = await fetch(datasetUrl, { cache: "no-store" });

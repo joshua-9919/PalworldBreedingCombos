@@ -4,11 +4,13 @@ import { cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { findShortestChain } from "../src/chain-engine.js";
 import { buildParentPairs } from "../src/pair-engine.js";
+import { analyticsTags } from "../src/site-settings.js";
 
 const root = resolve(import.meta.dirname, "..");
 const out = join(root, "dist");
 const fixtureMode = process.argv.includes("--fixture");
 const productionMode = process.argv.includes("--production");
+const analyticsEnabled = productionMode && process.env.NEXT_PUBLIC_BUILD_ENV === "production";
 const candidateIndex = process.argv.indexOf("--candidate");
 const candidateMode = candidateIndex >= 0;
 if ([fixtureMode, candidateMode, productionMode].filter(Boolean).length !== 1) throw new Error("Choose exactly one build mode: --fixture, --candidate <dataset>, or --production");
@@ -45,12 +47,12 @@ const productionAnalyticsEnd = "/* production-analytics-end */";
 const productionAnalyticsStartAt = analyticsJs.indexOf(productionAnalyticsStart);
 const productionAnalyticsEndAt = analyticsJs.indexOf(productionAnalyticsEnd);
 if (productionAnalyticsStartAt < 0 || productionAnalyticsEndAt < productionAnalyticsStartAt) throw new Error("production analytics block missing from src/analytics.js");
-const analyticsBundle = productionMode
+const analyticsBundle = analyticsEnabled
   ? analyticsJs.replace("const productionBuild = false;", "const productionBuild = true;")
   : `${analyticsJs.slice(0, productionAnalyticsStartAt)}${analyticsJs.slice(productionAnalyticsEndAt + productionAnalyticsEnd.length).replace(/^\n+/, "")}`;
-if (productionMode && !analyticsBundle.includes("const productionBuild = true;")) throw new Error("production analytics gate was not enabled");
-if (productionMode && !analyticsBundle.includes("from \"./site-settings.js\"")) throw new Error("production analytics bundle does not import site settings");
-if (!productionMode && /googletagmanager\.com|google-analytics\.com|clarity\.ms/.test(analyticsBundle)) throw new Error("non-production analytics bundle still contains tag hosts");
+if (analyticsEnabled && !analyticsBundle.includes("const productionBuild = true;")) throw new Error("production analytics gate was not enabled");
+if (analyticsEnabled && !analyticsBundle.includes("from \"./site-settings.js\"")) throw new Error("production analytics bundle does not import site settings");
+if (!analyticsEnabled && /site-settings\.js|googletagmanager\.com|google-analytics\.com|clarity\.ms|cloudflareinsights\.com|appendAnalyticsScript/.test(analyticsBundle)) throw new Error("disabled analytics bundle still contains a tag loader");
 const assetVersions = {
   styles: fingerprint(stylesBundle),
   app: fingerprint(appBundle),
@@ -60,7 +62,22 @@ const assetVersions = {
 const origin = "https://palworldbreedingcombos.com";
 const noindex = !productionMode;
 const productionAttribute = productionMode ? " data-build=\"production\"" : "";
-const productionCspPolicy = "script-src 'self' 'unsafe-inline' https://plausible.shipsolo.io https://www.googletagmanager.com https://www.clarity.ms https://scripts.clarity.ms https://static.cloudflareinsights.com; connect-src 'self' https://plausible.shipsolo.io https://www.google-analytics.com https://region1.google-analytics.com https://www.googletagmanager.com https://*.clarity.ms";
+// Keep the production host allowlist shared by the HTML and Pages headers.
+// Vendor bootstraps run in the local module, not in inline scripts.
+const scriptSources = new Set(["'self'", "https://www.googletagmanager.com", "https://www.clarity.ms", "https://scripts.clarity.ms", "https://static.cloudflareinsights.com"]);
+const connectSources = new Set(["'self'", "https://www.google-analytics.com", "https://region1.google-analytics.com", "https://www.googletagmanager.com", "https://*.clarity.ms"]);
+if (analyticsEnabled && analyticsTags.cloudflare) connectSources.add("https://cloudflareinsights.com");
+if (analyticsEnabled && analyticsTags.plausible?.src && analyticsTags.plausible.domain) {
+  const provider = new URL(analyticsTags.plausible.src, origin);
+  if (provider.protocol !== "https:" || !/^https:\/\/[a-z0-9.-]+(?::\d+)?$/i.test(provider.origin)) {
+    throw new Error("Plausible requires an HTTPS script origin");
+  }
+  if (provider.origin !== origin) {
+    scriptSources.add(provider.origin);
+    connectSources.add(provider.origin);
+  }
+}
+const productionCspPolicy = `script-src ${[...scriptSources].join(" ")}; connect-src ${[...connectSources].join(" ")}`;
 const productionCsp = productionMode
   ? `<meta http-equiv="Content-Security-Policy" content="${productionCspPolicy}">`
   : "";
@@ -71,7 +88,7 @@ await mkdir(join(out, "brand"), { recursive: true });
 await writeFile(join(out, "assets/styles.css"), stylesBundle);
 await writeFile(join(out, "assets/app.js"), appBundle);
 await writeFile(join(out, "assets/analytics.js"), analyticsBundle);
-if (productionMode) await writeFile(join(out, "assets/site-settings.js"), siteSettingsJs);
+if (analyticsEnabled) await writeFile(join(out, "assets/site-settings.js"), siteSettingsJs);
 await writeFile(join(out, "assets/chain-engine.js"), chainEngineJs);
 await writeFile(join(out, "assets/pair-engine.js"), pairEngineJs);
 await writeFile(join(out, "assets/dataset.json"), datasetJson);
@@ -85,9 +102,6 @@ for (const entry of await readdir(join(root, "public"))) {
 const escapeHtml = (value) => String(value ?? "").replace(/[&<>'"]/g, (char) => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;"
 })[char]);
-const plausibleAnalytics = `<!-- Privacy-friendly analytics by Plausible -->
-<script async src="https://plausible.shipsolo.io/js/pa-Tuwmm86GExPpwNCxPPO8b.js"></script>
-<script>window.plausible=window.plausible||function(){(plausible.q=plausible.q||[]).push(arguments)},plausible.init=plausible.init||function(i){plausible.o=i||{}};plausible.init()</script>`;
 const pinterestDomainVerification = '<meta name="p:domain_verify" content="876c1aee0d58498f8f084d242da8b83d">';
 
 // Publish a reproducible two-generation example only when both lookup modes agree.
@@ -158,7 +172,7 @@ function document({ path, title, description, active, body, schema, indexable = 
   const schemaMarkup = includeSchema ? `<script type="application/ld+json">${JSON.stringify(routeSchema).replace(/</g, "\\u003c")}</script>` : "";
   const datasetAttribute = interactive ? ` data-dataset-url="/assets/dataset.json?v=${assetVersions.dataset}"` : "";
   const appScript = interactive ? `<script type="module" src="/assets/app.js?v=${assetVersions.app}"></script>` : "";
-  return `<!doctype html><html lang="en"${productionAttribute}${datasetAttribute}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#07110f">${pinterestDomainVerification}${productionCsp}<title>${escapeHtml(title)}</title><meta name="description" content="${escapeHtml(description)}"><meta name="robots" content="${pageNoindex ? "noindex,nofollow" : "index,follow"}"><meta property="og:type" content="website"><meta property="og:title" content="${escapeHtml(title)}"><meta property="og:description" content="${escapeHtml(description)}">${canonicalMetadata}<meta property="og:image" content="${origin}/brand/og-default.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="Abstract breeding lineage diagram connecting parent nodes to an egg-shaped result"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="${origin}/brand/og-default.png"><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="/brand/apple-touch-icon.png"><link rel="manifest" href="/site.webmanifest"><link rel="stylesheet" href="/assets/styles.css?v=${assetVersions.styles}">${schemaMarkup}${plausibleAnalytics}<script type="module" src="/assets/analytics.js?v=${assetVersions.analytics}"></script></head><body>${header(active)}<main>${body}</main>${datasetStrip()}${footer()}${appScript}</body></html>`;
+  return `<!doctype html><html lang="en"${productionAttribute}${datasetAttribute}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#07110f">${pinterestDomainVerification}${productionCsp}<title>${escapeHtml(title)}</title><meta name="description" content="${escapeHtml(description)}"><meta name="robots" content="${pageNoindex ? "noindex,nofollow" : "index,follow"}"><meta property="og:type" content="website"><meta property="og:title" content="${escapeHtml(title)}"><meta property="og:description" content="${escapeHtml(description)}">${canonicalMetadata}<meta property="og:image" content="${origin}/brand/og-default.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="Abstract breeding lineage diagram connecting parent nodes to an egg-shaped result"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="${origin}/brand/og-default.png"><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="/brand/apple-touch-icon.png"><link rel="manifest" href="/site.webmanifest"><link rel="stylesheet" href="/assets/styles.css?v=${assetVersions.styles}">${schemaMarkup}<script type="module" src="/assets/analytics.js?v=${assetVersions.analytics}"></script></head><body>${header(active)}<main>${body}</main>${datasetStrip()}${footer()}${appScript}</body></html>`;
 }
 
 const emptyResult = (attribute = "data-result") => `<output class="result-panel" ${attribute} aria-live="polite"><div class="empty-egg" aria-hidden="true"><span></span></div><p class="result-label">Expected offspring</p><h3>Choose a Pal to get started</h3><p>Results will show their game version, dataset version, and verification status.</p></output>`;
@@ -333,7 +347,7 @@ const pages = [
     <p>The reproducible candidate is normalized from the open-source <a href="https://github.com/tylercamp/palcalc">PalCalc</a> project at a pinned revision. Roster values and comparable unique combinations are cross-checked against <a href="https://www.palworld.tools/breeding">Palworld Tools</a>, with selected records independently checked in <a href="https://paldb.cc/en/">PalDB</a>. Links identify evidence; they do not imply affiliation or transfer third-party publication rights.</p><p>Production data requires a ledger covering provenance, rights basis, checksums, transformation, review status and known limitations. We do not copy third-party page design, explanatory text, images or media assets.</p>`) })],
   ["/about/", document({ path:"/about/", title:"About Palworld Breeding Combos", description:"About the independent Palworld Breeding Combos calculator.", body:prosePage("About This Tool","An independent, unofficial fan-made calculator built to make versioned breeding data easier to use.",`<h2>What this site does</h2><p>It connects parent, target and owned-Pals workflows with visible data-version metadata.</p><h2>What this site is not</h2><p>It is not official and does not imply endorsement by Pocketpair.</p><h2>Contact</h2><p>Email <a href="mailto:contact@palworldbreedingcombos.com">contact@palworldbreedingcombos.com</a>. This public address is handled through an email-routing service.</p>`) })],
   ["/contact/", document({ path:"/contact/", title:"Contact – Palworld Breeding Combos", description:"Contact Palworld Breeding Combos about data corrections, privacy, legal matters or site feedback.", body:prosePage("Contact","Send data corrections, privacy or legal requests, and general site feedback through our public domain address.",`<h2>Email</h2><p><a href="mailto:contact@palworldbreedingcombos.com">contact@palworldbreedingcombos.com</a></p><p>Please include the affected page, Pal names and displayed dataset version when reporting a data issue. The public address may be processed by our email-routing provider before delivery to the operator.</p><h2>Response boundary</h2><p>This is an independently operated fan tool. We cannot provide official Pocketpair support or help with game-account issues.</p>`) })],
-  ["/privacy/", document({ path:"/privacy/", title:"Privacy Policy – Palworld Breeding Combos", description:"Privacy information for Palworld Breeding Combos.", body:prosePage("Privacy Policy","Effective July 18, 2026. This policy describes the current MVP behavior.",`<h2>Information stored on your device</h2><p>The Chain Planner may store your selected owned-Pals list in browser localStorage. The MVP does not upload that list to our servers. Use <strong>Clear selection</strong> in the Chain Planner, or clear this site's browser storage, to delete it.</p><h2>Hosting and security logs</h2><p>When deployed, the hosting provider may process standard request, security and diagnostic information according to its service policies.</p><h2>Privacy-friendly analytics</h2><p>We use a Plausible analytics script served from <code>plausible.shipsolo.io</code> to understand aggregate site usage and interactions. It is not used for advertising or cross-site advertising profiles. The analytics and hosting providers may process ordinary request metadata needed to deliver and measure the service.</p><h2>Accounts, uploads and payments</h2><p>The MVP has no user accounts, save-file uploads or payment collection.</p><h2>Privacy contact</h2><p>Send privacy requests to <a href="mailto:contact@palworldbreedingcombos.com">contact@palworldbreedingcombos.com</a>. The private delivery mailbox is not published on this site.</p>`) })],
+  ["/privacy/", document({ path:"/privacy/", title:"Privacy Policy – Palworld Breeding Combos", description:"Privacy information for Palworld Breeding Combos.", body:prosePage("Privacy Policy","Effective July 18, 2026. This policy describes the current MVP behavior.",`<h2>Information stored on your device</h2><p>The Chain Planner may store your selected owned-Pals list in browser localStorage. The MVP does not upload that list to our servers. Use <strong>Clear selection</strong> in the Chain Planner, or clear this site's browser storage, to delete it.</p><h2>Hosting and security logs</h2><p>When deployed, the hosting provider may process standard request, security and diagnostic information according to its service policies.</p><h2>Analytics</h2><p>On the production site when measurement is enabled, we use Google Analytics 4 to measure visits and calculator interactions, Google Tag Manager to manage tags, and Microsoft Clarity to understand page interactions through heatmaps and session recordings. These providers may process page addresses, interaction and device information, and use cookies or similar browser storage. Campaign parameters may be kept in sessionStorage for attribution during your browser session.</p><p>The previous Plausible analytics script from <code>plausible.shipsolo.io</code> is no longer loaded automatically. You can manage cookies and site storage through your browser settings.</p><h2>Accounts, uploads and payments</h2><p>The MVP has no user accounts, save-file uploads or payment collection.</p><h2>Privacy contact</h2><p>Send privacy requests to <a href="mailto:contact@palworldbreedingcombos.com">contact@palworldbreedingcombos.com</a>. The private delivery mailbox is not published on this site.</p>`) })],
   ["/terms/", document({ path:"/terms/", title:"Terms of Use – Palworld Breeding Combos", description:"Terms for using Palworld Breeding Combos.", body:prosePage("Terms of Use","Effective July 18, 2026. Palworld Breeding Combos is an individually operated project based in Indonesia.",`<h2>Operator</h2><p>This site is operated under the public name <strong>Palworld Breeding Combos</strong> as an individual-operated project based in Indonesia. Contact the operator at <a href="mailto:contact@palworldbreedingcombos.com">contact@palworldbreedingcombos.com</a>.</p><h2>Permitted use</h2><p>You may use the site for personal informational and gameplay-planning purposes without attempting to disrupt or misuse the service.</p><h2>Data and service changes</h2><p>Game data, calculator behavior and availability may change as versions and source evidence change.</p><h2>No warranty</h2><p>Results are provided for informational use. Check the displayed dataset version and verification status before relying on them.</p><h2>Governing law</h2><p>These terms are governed by the laws of the Republic of Indonesia, without limiting any mandatory consumer protections that apply. Disputes are subject to the courts of competent jurisdiction in Indonesia.</p>`) })],
   ["/disclaimer/", document({ path:"/disclaimer/", title:"Disclaimer – Palworld Breeding Combos", description:"Unofficial fan-tool and accuracy disclaimer.", body:prosePage("Unofficial Fan Tool Disclaimer","This is an independent, unofficial fan-made tool.",`<h2>No affiliation</h2><p>This site is not affiliated with, endorsed by, or sponsored by Pocketpair. Palworld and related names belong to their respective owners.</p><h2>Accuracy boundary</h2><p>Results are tied to the game version, dataset revision and verification status displayed by the site. No result is guaranteed.</p><h2>Assets and sources</h2><p>The MVP uses original interface graphics and requires source/rights evidence for production datasets and any future media assets.</p><h2>Fan-content boundary</h2><p>Pocketpair's <a href="https://www.pocketpair.jp/en/guidelines-derivativework-en/">Guidelines for Derivative Works</a> prohibit highly commercial or profit-oriented use and content that could be mistaken for official products. This MVP therefore launches without ads, payment, affiliate monetization or official game artwork; any monetization or asset expansion requires a new review.</p>`) })]
 ];

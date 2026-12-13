@@ -1,5 +1,7 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join, relative, resolve, sep } from "node:path";
+import { runInNewContext } from "node:vm";
+import { analyticsTags } from "../src/site-settings.js";
 
 const root = resolve(process.argv[2] || "dist");
 const errors = [];
@@ -55,6 +57,12 @@ for (const file of htmlFiles) {
   const html = await readFile(file, "utf8");
   const route = `/${relative(root, file).split(sep).join("/").replace(/index\.html$/, "")}`;
   pages.set(route, describePage(html));
+  const analyticsEntries = html.match(/<script type="module" src="\/assets\/analytics\.js\?v=[a-f0-9]{12}"><\/script>/g) || [];
+  if (analyticsEntries.length !== 1) errors.push(`${route}: expected one shared analytics entrypoint`);
+  for (const [, attributes, body] of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
+    if (attributes.includes('type="application/ld+json"')) continue;
+    if (body.trim() || /\bsrc="(?:https?:)?\/\//i.test(attributes)) errors.push(`${route}: unexpected inline or external executable script`);
+  }
   for (const required of ["<title>", "name=\"description\"", "name=\"robots\"", "property=\"og:title\"", "property=\"og:description\"", "property=\"og:image\"", "name=\"twitter:image\""]) {
     if (!html.includes(required)) errors.push(`${file}: missing ${required}`);
   }
@@ -113,6 +121,93 @@ const home = pages.get("/");
 const chain = pages.get("/chain/");
 const guide = pages.get("/palcalc/");
 const production = home?.html.includes('data-build="production"');
+
+// Exercise the generated browser code without contacting measurement providers.
+// The check may run in a separate process without the build's environment.
+const analyticsBundle = await readFile(join(root, "assets/analytics.js"), "utf8");
+const settingsImport = 'import { analyticsTags } from "./site-settings.js";';
+const analyticsEnabled = analyticsBundle.includes(settingsImport);
+const deliveredSettings = await readFile(join(root, "assets/site-settings.js"), "utf8").catch((error) => {
+  if (error.code !== "ENOENT") throw error;
+  return null;
+});
+if (!/^G-[A-Z0-9]+$/.test(analyticsTags.ga4 || "") || !/^[a-z0-9]+$/i.test(analyticsTags.clarity || "") || !/^GTM-[A-Z0-9]+$/.test(analyticsTags.gtm || "")) {
+  errors.push("analyticsTags: missing or invalid GA4, Clarity or GTM settings");
+}
+if (analyticsEnabled && !production) errors.push("preview build contains production analytics");
+if (analyticsEnabled !== (deliveredSettings !== null)) errors.push("analytics bundle and browser settings delivery disagree");
+if (deliveredSettings !== null && deliveredSettings !== await readFile(new URL("../src/site-settings.js", import.meta.url), "utf8")) {
+  errors.push("browser analytics settings differ from the site's settings");
+}
+if (!analyticsEnabled && /googletagmanager\.com|clarity\.ms|cloudflareinsights\.com|createElement\("script"\)/.test(analyticsBundle)) {
+  errors.push("disabled analytics bundle contains vendor loading code");
+}
+if (production && home.html.includes("'unsafe-inline'")) errors.push("production analytics must not require inline scripts");
+
+function exerciseAnalytics(tags, build) {
+  const scripts = [];
+  const window = {};
+  const document = {
+    documentElement: { dataset: { build } },
+    addEventListener() {},
+    createElement(tag) {
+      return { tag, attributes: {}, setAttribute(name, value) { this.attributes[name] = value; } };
+    },
+    head: { appendChild(script) { scripts.push(script); } }
+  };
+  const source = analyticsBundle.replace(settingsImport, "");
+  // A second evaluation with the same window must not register vendor tags twice.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    runInNewContext(source, { window, document, analyticsTags: tags, URLSearchParams, location: { search: "" } }, { timeout: 1000 });
+  }
+  if (typeof window.pbcTrack !== "function") errors.push("shared measurement helper missing");
+  if (scripts.some((script) => script.tag !== "script" || !script.async || script.text || script.textContent || script.innerHTML)) {
+    errors.push("analytics must append asynchronous external scripts without executable text");
+  }
+  return { window, scripts };
+}
+
+const measured = exerciseAnalytics(analyticsTags, "production");
+const expectedSources = analyticsEnabled ? [
+  `https://www.googletagmanager.com/gtag/js?id=${analyticsTags.ga4}`,
+  `https://www.clarity.ms/tag/${analyticsTags.clarity}`,
+  `https://www.googletagmanager.com/gtm.js?id=${analyticsTags.gtm}`
+] : [];
+if (analyticsEnabled && analyticsTags.cloudflare) expectedSources.push("https://static.cloudflareinsights.com/beacon.min.js");
+if (analyticsEnabled && analyticsTags.plausible?.src && analyticsTags.plausible.domain) expectedSources.push(analyticsTags.plausible.src);
+if (JSON.stringify(measured.scripts.map((script) => script.src)) !== JSON.stringify(expectedSources)) {
+  errors.push("/: generated analytics vendor URLs, configuration or initialization count incorrect");
+}
+for (const build of ["fixture", "candidate", "development"]) {
+  const preview = exerciseAnalytics(analyticsTags, build);
+  if (preview.scripts.length || preview.window.dataLayer || preview.window.clarity) errors.push(`${build}: analytics must remain inactive`);
+}
+if (analyticsEnabled) {
+  const { dataLayer, clarity } = measured.window;
+  if (dataLayer?.length !== 3 || dataLayer[0][0] !== "js" || !Number.isFinite(dataLayer[0][1]?.getTime?.())
+    || dataLayer[1][0] !== "config" || dataLayer[1][1] !== analyticsTags.ga4
+    || dataLayer[2].event !== "gtm.js" || !Number.isFinite(dataLayer[2]["gtm.start"])) {
+    errors.push("/: GA4 configuration or GTM startup queue incorrect");
+  }
+  if (typeof clarity !== "function") errors.push("/: Clarity bootstrap missing");
+  else {
+    clarity("event", "check");
+    if (clarity.q?.[0]?.[1] !== "check") errors.push("/: Clarity queue incorrect");
+  }
+  const empty = exerciseAnalytics({}, "production");
+  if (empty.scripts.length || empty.window.dataLayer || empty.window.clarity) errors.push("unconfigured providers must remain inactive");
+  const optional = { cloudflare: "test-token", plausible: { src: "/test-provider.js", domain: "example.test" } };
+  const { scripts } = exerciseAnalytics(optional, "production");
+  if (scripts.length !== 2 || scripts[0]?.src !== "https://static.cloudflareinsights.com/beacon.min.js"
+    || scripts[0]?.attributes["data-cf-beacon"] !== JSON.stringify({ token: optional.cloudflare })
+    || scripts[1]?.src !== optional.plausible.src || scripts[1]?.attributes["data-domain"] !== optional.plausible.domain) {
+    errors.push("optional analytics provider sources or attributes incorrect");
+  }
+  for (const plausible of [{ domain: "example.test" }, { src: "/test-provider.js" }]) {
+    if (exerciseAnalytics({ plausible }, "production").scripts.length) errors.push("incomplete Plausible settings must not load a script");
+  }
+}
+
 const palcalcUrl = `${origin}/palcalc/`;
 const sitemapLocations = [...sitemap.matchAll(/<loc>\s*([^<]+?)\s*<\/loc>/g)].map((match) => match[1]);
 if (production) {
