@@ -64,9 +64,28 @@ const noindex = !productionMode;
 const productionAttribute = productionMode ? " data-build=\"production\"" : "";
 // Keep the production host allowlist shared by the HTML and Pages headers.
 // Vendor bootstraps run in the local module, not in inline scripts.
-const scriptSources = new Set(["'self'", "https://www.googletagmanager.com", "https://www.clarity.ms", "https://scripts.clarity.ms", "https://static.cloudflareinsights.com"]);
-const connectSources = new Set(["'self'", "https://www.google-analytics.com", "https://region1.google-analytics.com", "https://www.googletagmanager.com", "https://*.clarity.ms"]);
-if (analyticsEnabled && analyticsTags.cloudflare) connectSources.add("https://cloudflareinsights.com");
+const scriptSources = new Set(["'self'"]);
+const connectSources = new Set(["'self'"]);
+if (analyticsEnabled && (analyticsTags.ga4 || analyticsTags.gtm)) {
+  scriptSources.add("https://www.googletagmanager.com");
+  connectSources.add("https://www.googletagmanager.com");
+}
+if (analyticsEnabled && analyticsTags.ga4) {
+  connectSources.add("https://www.google-analytics.com");
+  connectSources.add("https://region1.google-analytics.com");
+  connectSources.add("https://analytics.google.com");
+  connectSources.add("https://region1.analytics.google.com");
+}
+if (analyticsEnabled && analyticsTags.clarity) {
+  scriptSources.add("https://www.clarity.ms");
+  scriptSources.add("https://scripts.clarity.ms");
+  // Clarity selects a regional collection subdomain at runtime.
+  connectSources.add("https://*.clarity.ms");
+}
+if (analyticsEnabled && analyticsTags.cloudflare) {
+  scriptSources.add("https://static.cloudflareinsights.com");
+  connectSources.add("https://cloudflareinsights.com");
+}
 if (analyticsEnabled && analyticsTags.plausible?.src && analyticsTags.plausible.domain) {
   const provider = new URL(analyticsTags.plausible.src, origin);
   if (provider.protocol !== "https:" || !/^https:\/\/[a-z0-9.-]+(?::\d+)?$/i.test(provider.origin)) {
