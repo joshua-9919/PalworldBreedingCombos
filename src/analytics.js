@@ -14,7 +14,6 @@ function appendAnalyticsScript(src, attributes = {}) {
 }
 
 function loadProductionAnalytics() {
-  if (!(productionBuild && document.documentElement.dataset.build === "production")) return;
   activeTags = analyticsTags;
   if (window.__pbcProductionAnalyticsLoaded) return;
   window.__pbcProductionAnalyticsLoaded = true;
@@ -55,7 +54,9 @@ function loadProductionAnalytics() {
   }
 }
 
-loadProductionAnalytics();
+if (productionBuild && document.documentElement.dataset.build === "production") {
+  loadProductionAnalytics();
+}
 /* production-analytics-end */
 
 const UTM_KEYS = ["utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term"];
@@ -94,15 +95,18 @@ window.pbcTrack = (name, props = {}) => {
   }
 };
 
-document.addEventListener("click", (event) => {
-  const link = event.target.closest("a[href]");
-  if (!link) return;
-  const url = new URL(link.href, location.href);
-  if (url.origin === location.origin || !/^https?:$/.test(url.protocol)) return;
-  window.pbcTrack("outbound-click", { host: url.host, path: url.pathname });
-});
+if (!window.__pbcClickTrackingInstalled) {
+  window.__pbcClickTrackingInstalled = true;
+  document.addEventListener("click", (event) => {
+    const link = event.target.closest("a[href]");
+    if (!link) return;
+    const url = new URL(link.href, location.href);
+    if (url.origin === location.origin || !/^https?:$/.test(url.protocol)) return;
+    window.pbcTrack("outbound-click", { host: url.host, path: url.pathname });
+  });
 
-document.addEventListener("click", (event) => {
-  if (!event.target.closest("[data-share-result]")) return;
-  window.pbcTrack("share", { path: location.pathname, mode: new URLSearchParams(location.search).get("mode") || "default" });
-});
+  document.addEventListener("click", (event) => {
+    if (!event.target.closest("[data-share-result]")) return;
+    window.pbcTrack("share", { path: location.pathname, mode: new URLSearchParams(location.search).get("mode") || "default" });
+  });
+}
