@@ -199,6 +199,12 @@ function buildGuidePairs({ pals, combinations, specialCombinations }) {
   const pairKey = (a, b) => [a, b].sort().join(":");
   const specialKeys = new Set(specialCombinations.map((row) => pairKey(row.parentAId, row.parentBId)));
 
+  function hasReverse(row) {
+    const reverse = buildParentPairs({ targetId: row.childId, pals, combinations });
+    return reverse.some((pair) => pair.parentAId === row.parentAId && pair.parentBId === row.parentBId
+      && pair.parentAGender === row.parentAGender && pair.parentBGender === row.parentBGender);
+  }
+
   function lookup(first, second, expectedChild = null) {
     if (!first?.breedable || !second?.breedable || first.id === second.id) return null;
     const [a, b] = [first.id, second.id].sort();
@@ -209,16 +215,16 @@ function buildGuidePairs({ pals, combinations, specialCombinations }) {
     if (row.parentAGender !== "WILDCARD" || row.parentBGender !== "WILDCARD") return null;
     const child = byId.get(row.childId);
     if (!child || (expectedChild && child.id !== expectedChild.id)) return null;
-    const reverse = buildParentPairs({ targetId: child.id, pals, combinations });
-    if (!reverse.some((pair) => pair.parentAId === a && pair.parentBId === b
-      && pair.parentAGender === "WILDCARD" && pair.parentBGender === "WILDCARD")) return null;
+    if (!hasReverse(row)) return null;
     return {
       first: escapeHtml(first.name), second: escapeHtml(second.name), child: escapeHtml(child.name),
       firstNo: escapeHtml(first.paldexNo), secondNo: escapeHtml(second.paldexNo)
     };
   }
 
-  const ordinary = lookup(named("Lamball"), named("Nitewing"));
+  const ordinary = lookup(named("Lamball"), named("Nitewing"))
+    ?? lookup(named("Snock"), named("Dinossom"))
+    ?? lookup(named("Dinossom Lux"), named("Wumpo Botan"));
   if (!ordinary) return null;
   for (const row of specialCombinations) {
     const child = byId.get(row.childId);
@@ -226,12 +232,29 @@ function buildGuidePairs({ pals, combinations, specialCombinations }) {
     const special = lookup(byId.get(row.parentAId), byId.get(row.parentBId), child);
     if (special) return { ordinary, special };
   }
-  // Some full-table imports do not carry a separate special-pair index.
-  // Check the known Shadowbeak exception against both directions of that table.
+  // PalCalc imports store outcomes in the full table without a separate special index.
   if (!specialCombinations.length) {
     const child = named("Shadowbeak");
     const special = child && lookup(named("Kitsun"), named("Astegon"), child);
     if (special) return { ordinary, special };
+
+    // The source review documents Katress / Wixen as a gender-dependent exception.
+    // Read both directions from the table rather than assuming which child hatches.
+    const katress = named("Katress");
+    const wixen = named("Wixen");
+    if (!katress?.breedable || !wixen?.breedable) return null;
+    const [a, b] = [katress.id, wixen.id].sort();
+    const rows = combinations.filter((row) => row.parentAId === a && row.parentBId === b);
+    const femaleFirst = rows.find((row) => row.parentAGender === "FEMALE" && row.parentBGender === "MALE");
+    const maleFirst = rows.find((row) => row.parentAGender === "MALE" && row.parentBGender === "FEMALE");
+    if (rows.length !== 2 || !femaleFirst || !maleFirst || femaleFirst.childId === maleFirst.childId
+      || !rows.every((row) => byId.has(row.childId) && hasReverse(row))) return null;
+    const outcomes = [femaleFirst, maleFirst].map((row) => ({
+      first: escapeHtml(byId.get(row.parentAId).name), firstGender: row.parentAGender.toLowerCase(),
+      second: escapeHtml(byId.get(row.parentBId).name), secondGender: row.parentBGender.toLowerCase(),
+      child: escapeHtml(byId.get(row.childId).name)
+    }));
+    return { ordinary, special: { outcomes } };
   }
   return null;
 }
@@ -252,7 +275,9 @@ const guideBody = prosePage(
   <p>Try reversing the two parent fields. You should still see ${guidePairs.ordinary.child}: the order in which you enter the parents does not change the pair. You can also work backward from ${guidePairs.ordinary.child} and look for both parents in its list of direct combinations.</p>` : `<p>This preview does not contain a validated ordinary example. Normal breeding results require the full breeding table.</p>`}
 
   <h2>When a special pair overrides the usual rule</h2>
-  ${guidePairs ? `<div class="short-answer"><strong>Special combination</strong><p>${guidePairs.special.first} + ${guidePairs.special.second} → ${guidePairs.special.child}</p></div>
+  ${guidePairs?.special.outcomes ? `<div class="short-answer"><strong>Special combination</strong>${guidePairs.special.outcomes.map((row) => `<p>${row.first} (${row.firstGender}) + ${row.second} (${row.secondGender}) → ${row.child}</p>`).join("")}</div>
+  <p>Choose <strong>Katress</strong> and <strong>Wixen</strong> in the calculator. Both rows use the same two species and breeding values, but changing which species is female changes the offspring. This special pairing overrides the usual breeding-power rule.</p>
+  <p>To check it in reverse, search for <strong>${guidePairs.special.outcomes[0].child}</strong> as the target and find the parent genders shown in the first row. Then search for <strong>${guidePairs.special.outcomes[1].child}</strong> and compare the second row.</p>` : guidePairs ? `<div class="short-answer"><strong>Special combination</strong><p>${guidePairs.special.first} + ${guidePairs.special.second} → ${guidePairs.special.child}</p></div>
   <p>Pair <strong>${guidePairs.special.first}</strong> with <strong>${guidePairs.special.second}</strong>. The game assigns <strong>${guidePairs.special.child}</strong> to this exact combination. That explicit result takes precedence over the usual breeding-power rule, so a prediction based on the parents’ values alone can miss it.</p>
   <p>The exception belongs to the pair, not to either parent on its own. If you replace one parent, check the new combination separately. Both examples can appear as <strong>versioned lookup</strong> in the calculator because it reads the final offspring from the same table.</p>` : `<p>Some exact parent combinations have a specified offspring that takes precedence over the usual breeding-power rule. A validated game example is unavailable in this preview.</p>`}
   <p>Some combinations also depend on parent genders. If the calculator shows <strong>Gender-dependent offspring</strong>, read the row that matches the genders of your two Pals. Swapping the input fields is not the same as changing which species is male or female.</p>
