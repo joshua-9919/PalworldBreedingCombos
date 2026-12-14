@@ -22,7 +22,11 @@ function escapeHtml(value) {
 
 const displayPal = (pal) => pal ? `${pal.paldexNo} · ${pal.name}` : "";
 const lookupKey = (value) => String(value ?? "").trim().toLowerCase();
-const resolvePal = (value) => palsByLookup.get(lookupKey(value));
+const resolvePal = (value) => {
+  const key = lookupKey(value);
+  return key ? palsByLookup.get(key) : undefined;
+};
+const sharedPal = (params, key) => params.getAll(key).length === 1 ? resolvePal(params.get(key)) : undefined;
 const setPalInput = (input, pal) => { input.value = displayPal(pal); };
 
 function buildLookup() {
@@ -59,7 +63,12 @@ function findChild(parentAId, parentBId) {
   if (parentAId === parentBId) return { ok: true, child: parentA, rule: "same-species", verification: parentA.verificationStatus };
   const [a, b] = canonicalPair(parentAId, parentBId);
   const matches = combinations().filter((combo) => combo.parentAId === a && combo.parentBId === b);
-  if (matches.length === 1) return { ok: true, child: palsById.get(matches[0].childId), rule: "versioned lookup", verification: matches[0].verificationStatus };
+  if (matches.length === 1) {
+    const match = matches[0];
+    const special = dataset.specialCombinations?.some((row) => row.childId === match.childId
+      && ((row.parentAId === a && row.parentBId === b) || (row.parentAId === b && row.parentBId === a)));
+    return { ok: true, child: palsById.get(match.childId), rule: special ? "special combination" : "versioned lookup", verification: match.verificationStatus };
+  }
   if (matches.length > 1) return { ok: true, choices: matches, rule: "gender-dependent", verification: matches[0].verificationStatus };
   return { ok: false, message: "No validated result exists for this pair in the active dataset." };
 }
@@ -91,14 +100,14 @@ function initParentsCalculator(params) {
       return;
     }
     output.classList.add("result-ready");
-    output.innerHTML = `<p class="result-label">Expected offspring</p><h3 class="result-title">${escapeHtml(result.child.name)}</h3><p>Rule type: ${escapeHtml(result.rule)}. Verification: ${escapeHtml(result.verification)}.</p>${shareMarkup()}${metaMarkup()}`;
+    output.innerHTML = `<p class="result-label">Expected offspring</p><h3 class="result-title">${escapeHtml(result.child.name)}</h3><p>Rule type: ${escapeHtml(result.rule)}. Verification: ${escapeHtml(result.verification)}.</p><p><a class="text-link" href="/combos/?target=${encodeURIComponent(result.child.slug)}">Find parent pairs for ${escapeHtml(result.child.name)} →</a></p>${shareMarkup()}${metaMarkup()}`;
     track("calculate", { mode: "parents", result: result.child.slug });
   };
   form.addEventListener("submit", (event) => { event.preventDefault(); render(); });
-  if (params.get("mode") === "parents" && (params.has("parentA") || params.has("parentB"))) {
-    const a = resolvePal(params.get("parentA"));
-    const b = resolvePal(params.get("parentB"));
-    if (!a || !b) return renderError(output, "This shared URL contains a Pal that is not available in the active dataset.", "Invalid shared URL");
+  if (params.get("mode") === "parents") {
+    const a = sharedPal(params, "parentA");
+    const b = sharedPal(params, "parentB");
+    if (params.getAll("mode").length !== 1 || !a || !b || params.has("target")) return renderError(output, "Choose two valid parents from the active dataset.", "Invalid shared URL");
     setPalInput(form.elements.namedItem("parentA"), a); setPalInput(form.elements.namedItem("parentB"), b); render();
   }
 }
@@ -142,9 +151,12 @@ function initTargetLookup(params) {
     render();
   });
   runButton?.addEventListener("click", render);
-  if (params.has("target")) {
-    const target = resolvePal(params.get("target"));
-    if (!target) return renderError(output, "This shared target is not available in the active dataset.", "Invalid shared URL");
+  if (params.has("target") || params.get("mode") === "target") {
+    const target = sharedPal(params, "target");
+    if (!target || params.getAll("mode").length > 1 || (params.has("mode") && params.get("mode") !== "target")
+      || params.has("parent") || params.has("parentA") || params.has("parentB")) {
+      return renderError(output, "Choose one valid target from the active dataset.", "Invalid shared URL");
+    }
     setPalInput(input, target); render();
   }
 }
@@ -192,17 +204,80 @@ function initOneParent(params) {
     render();
   });
   runButton?.addEventListener("click", render);
-  if (params.has("parent")) {
-    const parent = resolvePal(params.get("parent"));
+  if (params.has("parent") && !params.has("target") && params.get("mode") !== "target") {
+    const parent = sharedPal(params, "parent");
     if (!parent) return renderError(output, "This shared parent is not available in the active dataset.", "Invalid shared URL");
     setPalInput(input, parent); render();
   }
+}
+
+function renderChainResult(output, target, result) {
+  track("use", { mode: "chain", target: target.slug, reason: result.reason || (result.ok ? undefined : result.message) });
+  if (!result.ok) return renderError(output, `${result.message} If a parent is missing, try it as your target first to see whether you can breed it.`);
+  output.classList.add("result-ready");
+  output.innerHTML = `<p class="result-label">Shortest available chain</p><h3>${result.steps.length ? `${result.steps.length} breeding step${result.steps.length === 1 ? "" : "s"}` : "Already in your Palbox"}</h3><div class="pair-list">${result.steps.map((step) => `<div class="pair-row"><span>${escapeHtml(palsById.get(step.parentAId).name)} + ${escapeHtml(palsById.get(step.parentBId).name)}</span><span>→</span><span>${escapeHtml(palsById.get(step.childId).name)}</span></div>`).join("")}</div>${shareMarkup()}${metaMarkup()}`;
+  track("chain", { target: target.slug, steps: result.steps.length });
+}
+
+// Keep the public preset in sync with buildWorkedExample. No personal IDs enter its URL.
+function twoStepExample() {
+  const starters = ["Dinossom Lux", "Wumpo Botan"].map(resolvePal);
+  if (starters.some((pal) => !pal?.breedable) || starters[0].id === starters[1].id) return null;
+  const ownedIds = starters.map((pal) => pal.id);
+  const first = findChild(...ownedIds);
+  const middle = first.child;
+  if (!first.ok || !middle?.breedable || ownedIds.includes(middle.id)) return null;
+  const rows = combinations();
+  const unrestricted = (row) => row.parentAGender === "WILDCARD" && row.parentBGender === "WILDCARD";
+  const usesMiddle = (row) => (row.parentAId === middle.id && ownedIds.includes(row.parentBId))
+    || (row.parentBId === middle.id && ownedIds.includes(row.parentAId));
+  const second = rows.find((row) => unrestricted(row) && usesMiddle(row)
+    && row.childId !== middle.id && !ownedIds.includes(row.childId) && palsById.get(row.childId)?.breedable);
+  if (!second) return null;
+  const target = palsById.get(second.childId);
+  const result = findShortestChain({ ownedIds, targetId: target.id, constraints: { excludeLegendary: false, excludeUnavailable: false }, pals: dataset.pals, combinations: rows });
+  if (!result.ok || result.steps.length !== 2 || result.steps[0].childId !== middle.id
+    || !usesMiddle(result.steps[1]) || result.steps[1].childId !== target.id) return null;
+  for (const step of result.steps) {
+    const direct = findChild(step.parentAId, step.parentBId);
+    const reverse = parentPairs(step.childId);
+    if (!unrestricted(step) || !direct.ok || direct.child?.id !== step.childId
+      || !reverse.some((pair) => pair.parentAId === step.parentAId && pair.parentBId === step.parentBId && unrestricted(pair))) return null;
+  }
+  return { starters, middle, target, result };
+}
+
+function initChainExample(form, output, params) {
+  // This branch never mounts the Palbox editor or its persistence handlers.
+  const panel = form.querySelector(".inputs-panel");
+  const heading = form.closest(".workbench")?.querySelector(".workbench-head");
+  const exit = '<a class="button secondary full" href="/chain/#chain-planner" data-exit-example>Return to my Palbox</a>';
+  if (heading) heading.innerHTML = '<div><p class="section-kicker">Two-step example</p><h2>Try a temporary starting pair</h2></div><p>This example does not read or change your saved Palbox.</p>';
+  const valid = params.getAll("example").length === 1 && params.get("example") === "two-step"
+    && !["target", "owned", "parent", "parentA", "parentB", "mode", "excludeLegendary", "excludeUnavailable"].some((key) => params.has(key));
+  const run = () => {
+    const example = valid ? twoStepExample() : null;
+    if (!example) {
+      panel.innerHTML = exit;
+      return renderError(output, valid ? "The active dataset does not provide a validated two-step example. Return to your Palbox to plan another route." : "Open the two-step example without extra planner selections, or return to your Palbox.", valid ? "Example unavailable" : "Invalid shared URL");
+    }
+    const { starters, middle, target, result } = example;
+    if (!panel.querySelector("[data-run-example]")) {
+      panel.innerHTML = `<label for="chainTarget">Target Pal</label><input class="select-native pal-search" type="text" id="chainTarget" name="target" readonly value="${escapeHtml(displayPal(target))}"><p class="section-kicker">Temporary starting Pals</p><p class="example-starters">${starters.map((pal) => escapeHtml(pal.name)).join(" + ")}</p><small class="field-help">Both exclusions are off. Only these two Pals are used for this calculation.</small><button class="button primary full" type="submit" data-run-example>Run example again</button>${exit}`;
+    }
+    updateQuery({ example: "two-step" });
+    renderChainResult(output, target, result);
+    output.querySelector(".pair-list").insertAdjacentHTML("afterend", `<p>Missing ${escapeHtml(middle.name)}? Hatch it in step 1, then use it as a parent in step 2. <a class="text-link" href="/combos/?target=${encodeURIComponent(middle.slug)}">See other pairs for ${escapeHtml(middle.name)} →</a></p>`);
+  };
+  form.addEventListener("submit", (event) => { event.preventDefault(); run(); });
+  run();
 }
 
 function initChain(params) {
   const form = document.querySelector("[data-chain-form]");
   const output = document.querySelector("[data-chain-result]");
   if (!form || !output) return;
+  if (params.has("example")) return initChainExample(form, output, params);
   const ownedInputs = [...form.querySelectorAll("[name=owned]")];
   const ownedSearch = form.querySelector("[data-owned-search]");
   const addOwnedButton = form.querySelector("[data-add-owned]");
@@ -213,14 +288,14 @@ function initChain(params) {
     saved = JSON.parse(localStorage.getItem("pbc-owned-pals") || "[]");
     if (!Array.isArray(saved)) saved = [];
   } catch {
-    localStorage.removeItem("pbc-owned-pals");
+    // A read failure must not delete or replace an existing collection.
+    if (ownedFeedback) ownedFeedback.textContent = "Your saved Palbox could not be read. You can still plan in this tab.";
   }
   ownedInputs.forEach((input) => { input.checked = saved.includes(input.value); });
 
   const selectedOwned = () => ownedInputs.filter((input) => input.checked);
   const refreshOwned = () => {
     const selected = selectedOwned();
-    localStorage.setItem("pbc-owned-pals", JSON.stringify(selected.map((input) => input.value)));
     if (!ownedSummary) return;
     if (!selected.length) {
       ownedSummary.innerHTML = "<p>No owned Pals added yet.</p>";
@@ -230,6 +305,18 @@ function initChain(params) {
       const pal = palsById.get(input.value);
       return `<button type="button" data-remove-owned="${escapeHtml(input.value)}" aria-label="Remove ${escapeHtml(pal.name)} from my Palbox">${escapeHtml(pal.name)} <span aria-hidden="true">×</span></button>`;
     }).join("")}</div>`;
+  };
+
+  // Initialization, calculation and sharing are read-only. Persist explicit edits only.
+  const saveOwned = () => {
+    refreshOwned();
+    const ids = selectedOwned().map((input) => input.value);
+    try {
+      if (ids.length) localStorage.setItem("pbc-owned-pals", JSON.stringify(ids));
+      else localStorage.removeItem("pbc-owned-pals");
+    } catch {
+      if (ownedFeedback) ownedFeedback.textContent = "This change is available in this tab only. Your browser could not save it.";
+    }
   };
 
   const addOwned = () => {
@@ -244,7 +331,7 @@ function initChain(params) {
     checkbox.checked = true;
     if (ownedSearch) ownedSearch.value = "";
     if (ownedFeedback) ownedFeedback.textContent = wasSelected ? `${pal.name} is already in your Palbox.` : `${pal.name} added to your Palbox.`;
-    refreshOwned();
+    if (!wasSelected) saveOwned();
     ownedSearch?.focus();
   };
 
@@ -254,7 +341,7 @@ function initChain(params) {
     event.preventDefault();
     addOwned();
   });
-  ownedInputs.forEach((input) => input.addEventListener("change", refreshOwned));
+  ownedInputs.forEach((input) => input.addEventListener("change", saveOwned));
   ownedSummary?.addEventListener("click", (event) => {
     const button = event.target.closest("[data-remove-owned]");
     if (!button) return;
@@ -262,7 +349,7 @@ function initChain(params) {
     if (checkbox) checkbox.checked = false;
     const pal = palsById.get(button.dataset.removeOwned);
     if (ownedFeedback && pal) ownedFeedback.textContent = `${pal.name} removed from your Palbox.`;
-    refreshOwned();
+    saveOwned();
   });
   refreshOwned();
   const render = () => {
@@ -279,45 +366,46 @@ function initChain(params) {
       track("use", { mode: "chain", target: target.slug, reason });
       return renderError(output, reason);
     }
-    localStorage.setItem("pbc-owned-pals", JSON.stringify(owned));
     const constraints = {
       excludeLegendary: form.elements.namedItem("excludeLegendary").checked,
       excludeUnavailable: form.elements.namedItem("excludeUnavailable").checked
     };
     updateQuery({ target: target.slug, excludeLegendary: constraints.excludeLegendary ? "1" : "", excludeUnavailable: constraints.excludeUnavailable ? "1" : "" });
     const result = findShortestChain({ ownedIds: owned, targetId: target.id, constraints, pals: dataset.pals, combinations: combinations() });
-    track("use", { mode: "chain", target: target.slug, reason: result.reason || (result.ok ? undefined : result.message) });
-    if (!result.ok) return renderError(output, result.message);
-    output.classList.add("result-ready");
-    output.innerHTML = `<p class="result-label">Shortest available chain</p><h3>${result.steps.length ? `${result.steps.length} breeding step${result.steps.length === 1 ? "" : "s"}` : "Already in your Palbox"}</h3><div class="pair-list">${result.steps.map((step) => `<div class="pair-row"><span>${escapeHtml(palsById.get(step.parentAId).name)} + ${escapeHtml(palsById.get(step.parentBId).name)}</span><span>→</span><span>${escapeHtml(palsById.get(step.childId).name)}</span></div>`).join("")}</div>${shareMarkup()}${metaMarkup()}`;
-    track("chain", { target: target.slug, steps: result.steps.length });
+    renderChainResult(output, target, result);
   };
   form.addEventListener("submit", (event) => { event.preventDefault(); render(); });
   if (params.has("target")) {
-    const target = resolvePal(params.get("target"));
+    const target = sharedPal(params, "target");
     if (!target) renderError(output, "This shared target is not available in the active dataset.", "Invalid shared URL");
     else setPalInput(form.elements.namedItem("target"), target);
     form.elements.namedItem("excludeLegendary").checked = params.get("excludeLegendary") === "1";
     form.elements.namedItem("excludeUnavailable").checked = params.get("excludeUnavailable") === "1";
   }
   document.querySelector("[data-clear-owned]")?.addEventListener("click", () => {
-    localStorage.removeItem("pbc-owned-pals");
     ownedInputs.forEach((input) => { input.checked = false; });
     if (ownedSearch) ownedSearch.value = "";
     if (ownedFeedback) ownedFeedback.textContent = "Your Palbox is empty. Add at least one starting Pal.";
-    refreshOwned();
+    saveOwned();
   });
 }
 
 async function start() {
   if (!document.querySelector("[data-parents-form], [data-target-select], [data-one-parent], [data-chain-form]")) return;
+  const params = new URLSearchParams(location.search);
+  // The home URL contract also accepts target mode; All Combos owns its UI.
+  if (params.get("mode") === "target" && document.querySelector("[data-parents-form]")) {
+    location.replace(`/combos/${location.search}`);
+    return;
+  }
+  // Do not allow native GET submission to expose owned IDs while data loads.
+  document.querySelector("[data-chain-form]")?.addEventListener("submit", (event) => event.preventDefault());
   try {
     const response = await fetch(datasetUrl, { cache: "no-store" });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     dataset = await response.json();
     palsById = new Map(dataset.pals.map((pal) => [pal.id, pal]));
     buildLookup();
-    const params = new URLSearchParams(location.search);
     initParentsCalculator(params); initTargetLookup(params); initOneParent(params); initChain(params);
   } catch (error) {
     document.querySelectorAll("[data-result], [data-target-result], [data-one-result], [data-chain-result]").forEach((output) => {
