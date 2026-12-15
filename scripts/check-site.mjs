@@ -232,6 +232,16 @@ if (guide) {
   if (guide.canonical !== palcalcUrl || guide.ogUrl !== palcalcUrl) errors.push(`/palcalc/: canonical and og:url must be ${palcalcUrl}`);
   if (guide.robots !== (production ? "index,follow" : "noindex,nofollow")) errors.push("/palcalc/: incorrect robots metadata for build mode");
   for (const field of ["title", "h1", "description"]) requireTopics(`/palcalc/ ${field}`, guide[field], [/\bPalCalc\b/i]);
+  const expected = [
+    "Looking for PalCalc?",
+    "What you need for each route",
+    "One target, two ways to plan",
+    "Check the first pair in your browser",
+    "Why game and project versions differ"
+  ];
+  const headings = [...guide.main.matchAll(/<h2\b[^>]*>([\s\S]*?)<\/h2>/gi)].map((match) => text(match[1]));
+  if (headings.length !== expected.length || expected.some((heading, index) => heading !== headings[index])) errors.push("/palcalc/: incorrect comparison section headings or order");
+  requireTopics("/palcalc/ search terms", text(guide.main), [/\bpalcalc\b/i, /\bpal calc\b/i]);
   if (!guide.links.includes("https://github.com/tylercamp/palcalc")) errors.push("/palcalc/: missing upstream project link in main content");
   requireTopics("/palcalc/ decision guide", text(guide.main), [/browser/i, /independent|unofficial|not affiliated/i, /pinned|revision/i, /dataset|breeding tables/i, /parent/i, /offspring|child/i]);
   requireTopics("/palcalc/ troubleshooting", guide.faq, [/version|patch|revision/i, /gender|variant|exclusion/i]);
@@ -242,7 +252,7 @@ if (guide) {
 const guides = ["/how-to-use/", "/guide/breeding-basics/"];
 const requiredLinks = new Map([
   ["/", ["/palcalc/", "/guide/breeding-basics/", "/chain/"]],
-  ["/palcalc/", ["/", ...guides]],
+  ["/palcalc/", ["/", "/chain/", ...guides]],
   ["/how-to-use/", ["/palcalc/"]],
   ["/guide/breeding-basics/", ["/palcalc/", "/"]],
   ["/guide/", guides],
@@ -325,15 +335,15 @@ if (combos) {
 }
 if (chain) {
   const intent = [/\bown(?:ed)?\b|palbox/i, /target|goal/i, /chain|route|path|steps?/i];
-  if (chain.title !== "Palworld Breeding Chain Calculator | 2-Step Felbat Example") errors.push("/chain/: incorrect Felbat example title");
-  if (chain.description !== "Choose a target and add Pals you own to find a breeding route. Follow the two-step Felbat example to see which offspring becomes the next parent.") errors.push("/chain/: incorrect Felbat example description");
+  if (chain.title !== "Palworld Breeding Chain Calculator | Plan From Your Palbox") errors.push("/chain/: incorrect planner title");
+  if (chain.description !== "Choose a target and add the Pals you own. See which offspring to keep as the next parent, or follow a two-step example to breed Felbat.") errors.push("/chain/: incorrect planner description");
   requireTopics("/chain/ opening", chain.lead, intent);
   requireTopics("/chain/ visible FAQ", chain.faq, [...intent, /gender|exclusion|constraint/i, /generation|limit|no route/i]);
   requireTopics("/chain/ search limits", text(chain.main), [/gender/i, /generation/i, /eggs|cake|traits/i]);
 }
 
-// Resolve the published example against the actual generated data rather
-// than pinning display names, a README revision or a particular sentence.
+// Resolve the published example against the generated data. Felbat is the
+// editorial target; derive the parents and intermediate offspring from the data.
 if (production && guide && chain) {
   const dataFile = join(root, "assets/dataset.json");
   const dataset = JSON.parse(await readFile(dataFile, "utf8"));
@@ -358,8 +368,16 @@ if (production && guide && chain) {
     const starters = [parentA.id, parentB.id];
     const followUps = dataset.combinations.filter((row) => unrestricted(row) && !starters.includes(row.childId) && row.childId !== child.id
       && ((row.parentAId === child.id && starters.includes(row.parentBId)) || (row.parentBId === child.id && starters.includes(row.parentAId))));
-    const workedRoute = lists(chain).some((value) => includesPair(value) && followUps.some((row) => value.includes(byId.get(row.childId).name)));
-    if (!workedRoute) errors.push("/chain/: missing dataset-backed worked route using the first offspring as a later parent");
+    const felbatSteps = followUps.filter((row) => byId.get(row.childId)?.name === "Felbat");
+    const workedRoute = lists(chain).some((value) => includesPair(value) && felbatSteps.length && value.includes("Felbat"));
+    if (!workedRoute) errors.push("/chain/: missing dataset-backed Felbat route using the first offspring as a later parent");
+    const firstStep = `${parentA.name} + ${parentB.name} → ${child.name}`;
+    const comparisonRoute = lists(guide).some((value) => value.includes(firstStep) && felbatSteps.some((row) => {
+      const partnerId = row.parentAId === child.id ? row.parentBId : row.parentAId;
+      const secondStep = `${child.name} + ${byId.get(partnerId).name} → Felbat`;
+      return value.indexOf(secondStep) > value.indexOf(firstStep);
+    }));
+    if (!comparisonRoute) errors.push("/palcalc/: missing dataset-backed two-step route to Felbat");
   }
 }
 
