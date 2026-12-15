@@ -118,6 +118,7 @@ for (const route of [...interactiveRoutes, ...staticRoutes]) {
 }
 
 const home = pages.get("/");
+const combos = pages.get("/combos/");
 const chain = pages.get("/chain/");
 const guide = pages.get("/palcalc/");
 const production = home?.html.includes('data-build="production"');
@@ -246,7 +247,7 @@ const requiredLinks = new Map([
   ["/guide/breeding-basics/", ["/palcalc/", "/"]],
   ["/guide/", guides],
   ["/chain/", ["/", ...guides]],
-  ["/combos/", guides]
+  ["/combos/", [...guides, "/chain/"]]
 ]);
 function linkProblem(links, destination, unique = false) {
   const matches = links.filter((href) => href.split("#")[0] === destination);
@@ -280,12 +281,47 @@ if (chain) {
 
 if (home) {
   const identity = "Palworld Breeding Calculator 1.0";
-  if (home.h1 !== identity || !/^Palworld Breeding Calculator 1\.0(?:\s|$)/.test(home.title)) errors.push(`/: title and H1 must retain ${identity}`);
+  if (home.h1 !== identity) errors.push(`/: H1 must retain ${identity}`);
+  if (home.title !== "Palworld Breeding Calculator 1.0 – Pairs & Palbox Chains") errors.push("/: incorrect calculator title");
+  if (home.description !== "Check offspring, find parents or plan a breeding chain from Pals you own. This independent browser calculator uses breeding data from PalCalc.") errors.push("/: incorrect calculator description");
   const lookups = [/parent/i, /offspring|child|egg/i, /target/i, /partner|one parent/i, /chain|route/i];
-  requireTopics("/ search description", home.description, [/Palworld 1\.0 breeding calculator/i, ...lookups]);
   requireTopics("/ visible FAQ", home.faq, [/Palworld 1\.0 breeding calculator/i, /game (?:data|version)|roster/i, ...lookups]);
   const formAt = home.html.indexOf("data-parents-form");
   if (formAt < 0 || formAt > home.html.indexOf('href="/palcalc/"', home.html.indexOf("<main"))) errors.push("/: parent calculator must precede the PalCalc guide link");
+}
+if (combos) {
+  const expected = [
+    "Find a partner for a Pal you own",
+    "Can Dinossom Lux breed Nyafia?",
+    "Check the same pair from Nyafia’s parent list",
+    "Which pair can you use?",
+    "What if you’re missing a parent?"
+  ];
+  const headings = [...combos.main.matchAll(/<h2\b[^>]*>([\s\S]*?)<\/h2>/gi)].map((match) => text(match[1]));
+  const start = headings.indexOf(expected[0]);
+  if (start < 0 || expected.some((heading, index) => headings[start + index] !== heading)) errors.push("/combos/: missing or out-of-order partner walkthrough headings");
+  requireTopics("/combos/ walkthrough", text(combos.main), [/Palworld breeding combos/i, /Palworld breeding combos 1\.0/i, /breeding partners for one Pal/i]);
+  for (const attr of ["data-target-select", "data-run-target", "data-target-result", "data-one-parent", "data-run-one-parent", "data-one-result"]) {
+    if (!combos.main.includes(attr)) errors.push(`/combos/: missing lookup control ${attr}`);
+  }
+  if (production) {
+    const links = combos.links.filter((href) => href.startsWith("/combos/?")).map((href) => new URL(href, origin));
+    const parentLink = links.find((url) => url.searchParams.get("mode") === "one-parent");
+    const targetLink = links.find((url) => url.searchParams.get("mode") === "target");
+    const data = JSON.parse(await readFile(join(root, "assets/dataset.json"), "utf8"));
+    const parent = data.pals.find((pal) => pal.slug === parentLink?.searchParams.get("parent"));
+    const target = data.pals.find((pal) => pal.slug === targetLink?.searchParams.get("target"));
+    const byId = new Map(data.pals.map((pal) => [pal.id, pal]));
+    const copy = text(combos.main);
+    const agrees = parent?.name === "Dinossom Lux" && target?.name === "Nyafia" && data.combinations.some((row) => {
+      if (row.childId !== target.id || row.parentAGender !== "WILDCARD" || row.parentBGender !== "WILDCARD") return false;
+      if (row.parentAId !== parent.id && row.parentBId !== parent.id) return false;
+      const partner = byId.get(row.parentAId === parent.id ? row.parentBId : row.parentAId);
+      return partner?.breedable && copy.includes(`${parent.name} + ${partner.name} → ${target.name}`)
+        && copy.includes(`+ ${partner.name} → ${target.name}`);
+    });
+    if (!agrees) errors.push("/combos/: published Dinossom Lux partner and Nyafia lookup links must agree with the generated data");
+  }
 }
 if (chain) {
   const intent = [/\bown(?:ed)?\b|palbox/i, /target|goal/i, /chain|route|path|steps?/i];
