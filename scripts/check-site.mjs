@@ -2,6 +2,8 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { join, relative, resolve, sep } from "node:path";
 import { runInNewContext } from "node:vm";
 import { analyticsTags } from "../src/site-settings.js";
+import { findShortestChain } from "../src/chain-engine.js";
+import { buildParentPairs } from "../src/pair-engine.js";
 
 const root = resolve(process.argv[2] || "dist");
 const errors = [];
@@ -121,6 +123,7 @@ const home = pages.get("/");
 const combos = pages.get("/combos/");
 const chain = pages.get("/chain/");
 const guide = pages.get("/palcalc/");
+const breedingGuide = pages.get("/guide/");
 const production = home?.html.includes('data-build="production"');
 
 // Exercise the generated browser code without contacting measurement providers.
@@ -241,7 +244,7 @@ if (guide) {
 // Fragments are allowed only if they resolve on the generated destination.
 const guides = ["/how-to-use/", "/guide/breeding-basics/"];
 const requiredLinks = new Map([
-  ["/", ["/palcalc/", "/guide/breeding-basics/", "/chain/"]],
+  ["/", ["/palcalc/", ...guides, "/chain/"]],
   ["/palcalc/", ["/", ...guides]],
   ["/how-to-use/", ["/palcalc/"]],
   ["/guide/breeding-basics/", ["/palcalc/", "/"]],
@@ -270,6 +273,30 @@ for (const [route, destinations] of requiredLinks) {
   }
 }
 
+for (const destination of guides) {
+  const sources = [...requiredLinks.keys()].filter((route) => route !== destination && pages.has(route)
+    && !linkProblem(pages.get(route).links, destination, true));
+  if (sources.length < 3) errors.push(`${destination}: expected at least three distinct contextual source pages`);
+}
+
+for (const route of ["/", "/guide/", "/chain/", "/combos/", ...guides]) {
+  const page = pages.get(route);
+  if (!page) continue;
+  const canonical = `${origin}${route}`;
+  if (page.canonical !== canonical || page.ogUrl !== canonical) errors.push(`${route}: expected clean self-canonical and og:url`);
+  if (page.robots !== (production ? "index,follow" : "noindex,nofollow")) errors.push(`${route}: unexpected robots metadata`);
+  if (production && !sitemapLocations.includes(canonical)) errors.push(`${route}: canonical missing from production sitemap`);
+  if (!["/", "/guide/", "/chain/"].includes(route)) continue;
+  const faqSchema = [...page.html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)]
+    .flatMap((match) => { try { return JSON.parse(match[1])["@graph"] || []; } catch { return []; } })
+    .find((item) => item["@type"] === "FAQPage");
+  const visible = [...page.main.matchAll(/<details\b[^>]*><summary>([\s\S]*?)<\/summary><p>([\s\S]*?)<\/p><\/details>/gi)]
+    .map((match) => [text(match[1]), text(match[2])]);
+  const structured = faqSchema?.mainEntity.map((item) => [item.name, item.acceptedAnswer.text]);
+  if (!visible.length || JSON.stringify(visible) !== JSON.stringify(structured)) errors.push(`${route}: visible FAQ and FAQPage differ`);
+}
+if (sitemapLocations.some((url) => new URL(url, origin).search || new URL(url, origin).hash)) errors.push("sitemap must not include calculator selection URLs");
+
 // Negative control: remove only the article link, leaving the real shared
 // navigation and footer intact. Never modify the generated files on disk.
 if (chain) {
@@ -282,8 +309,9 @@ if (chain) {
 if (home) {
   const identity = "Palworld Breeding Calculator 1.0";
   if (home.h1 !== identity) errors.push(`/: H1 must retain ${identity}`);
-  if (home.title !== "Palworld Breeding Calculator 1.0 – Pairs & Palbox Chains") errors.push("/: incorrect calculator title");
-  if (home.description !== "Check offspring, find parents or plan a breeding chain from Pals you own. This independent browser calculator uses breeding data from PalCalc.") errors.push("/: incorrect calculator description");
+  requireTopics("/ title", home.title, [/Palworld Breeding Calculator 1\.0/i, /offspring/i, /parents/i]);
+  requireTopics("/ description", home.description, [/two parents/i, /offspring/i, /target/i, /parent pairs/i, /PalCalc/i]);
+  requireTopics("/ source disclosure", text(home.main), [/independent, unofficial/i, /normalized from PalCalc/i, /not the PalCalc app/i]);
   const lookups = [/parent/i, /offspring|child|egg/i, /target/i, /partner|one parent/i, /chain|route/i];
   requireTopics("/ visible FAQ", home.faq, [/Palworld 1\.0 breeding calculator/i, /game (?:data|version)|roster/i, ...lookups]);
   const formAt = home.html.indexOf("data-parents-form");
@@ -325,16 +353,24 @@ if (combos) {
 }
 if (chain) {
   const intent = [/\bown(?:ed)?\b|palbox/i, /target|goal/i, /chain|route|path|steps?/i];
-  if (chain.title !== "Palworld Breeding Chain Calculator | 2-Step Felbat Example") errors.push("/chain/: incorrect Felbat example title");
-  if (chain.description !== "Choose a target and add Pals you own to find a breeding route. Follow the two-step Felbat example to see which offspring becomes the next parent.") errors.push("/chain/: incorrect Felbat example description");
+  requireTopics("/chain/ title", chain.title, [/Palworld Breeding Chain Calculator/i, /Palbox/i]);
+  requireTopics("/chain/ description", chain.description, [/target/i, /two-step/i, /missing parent/i, /saved Palbox/i]);
+  requireTopics("/chain/ example FAQ", chain.faq, [/hatch/i, /original target/i, /temporary/i, /saved selection/i]);
   requireTopics("/chain/ opening", chain.lead, intent);
   requireTopics("/chain/ visible FAQ", chain.faq, [...intent, /gender|exclusion|constraint/i, /generation|limit|no route/i]);
   requireTopics("/chain/ search limits", text(chain.main), [/gender/i, /generation/i, /eggs|cake|traits/i]);
 }
 
+if (breedingGuide) {
+  requireTopics("/guide/ title", breedingGuide.title, [/Palworld Breeding Calculator 1\.0/i]);
+  for (const field of ["description", "lead", "faq"]) {
+    requireTopics(`/guide/ ${field}`, breedingGuide[field], [/(?:Palworld |Calculator )1\.0/i, /ordinary/i, /special/i, /gender/i]);
+  }
+}
+
 // Resolve the published example against the actual generated data rather
 // than pinning display names, a README revision or a particular sentence.
-if (production && guide && chain) {
+if (production && home && guide && chain && breedingGuide) {
   const dataFile = join(root, "assets/dataset.json");
   const dataset = JSON.parse(await readFile(dataFile, "utf8"));
   const revision = dataset.manifest?.sourceRevision;
@@ -343,10 +379,60 @@ if (production && guide && chain) {
   const pair = examples.find((url) => url.pathname === "/" && url.searchParams.get("mode") === "parents");
   const reverse = examples.find((url) => url.pathname === "/combos/" && url.searchParams.has("target"));
   const bySlug = new Map(dataset.pals.map((pal) => [pal.slug, pal]));
+  const byId = new Map(dataset.pals.map((pal) => [pal.id, pal]));
+  const name = (id) => byId.get(id)?.name;
+  const anyOrder = (row, a, b) => (row.parentAId === a && row.parentBId === b) || (row.parentAId === b && row.parentBId === a);
+  const reverseRows = (targetId) => buildParentPairs({ targetId, pals: dataset.pals, combinations: dataset.combinations });
+  const exampleUrls = (page) => page.links.filter((href) => href.startsWith("/")).map((href) => new URL(href, origin));
+  const hasParams = (url, keys) => [...url.searchParams.keys()].sort().join(",") === [...keys].sort().join(",");
+  function pairRows(url) {
+    if (url.pathname !== "/" || url.hash !== "#calculator" || url.searchParams.get("mode") !== "parents"
+      || !hasParams(url, ["mode", "parentA", "parentB"])) return [];
+    const a = bySlug.get(url.searchParams.get("parentA"));
+    const b = bySlug.get(url.searchParams.get("parentB"));
+    if (!a?.breedable || !b?.breedable || a.id === b.id) return [];
+    return dataset.combinations.filter((row) => anyOrder(row, a.id, b.id));
+  }
   const parentA = bySlug.get(pair?.searchParams.get("parentA"));
   const parentB = bySlug.get(pair?.searchParams.get("parentB"));
   const child = bySlug.get(reverse?.searchParams.get("target"));
   const unrestricted = (row) => row.parentAGender === "WILDCARD" && row.parentBGender === "WILDCARD";
+  const publishedTargets = (page) => exampleUrls(page).filter((url) => url.pathname === "/combos/" && url.hash === "#combo-lookup"
+    && url.searchParams.get("mode") === "target" && hasParams(url, ["mode", "target"]))
+    .map((url) => bySlug.get(url.searchParams.get("target"))?.id);
+  const hasReverse = (row) => reverseRows(row.childId).some((candidate) => candidate.parentAId === row.parentAId
+    && candidate.parentBId === row.parentBId && candidate.parentAGender === row.parentAGender && candidate.parentBGender === row.parentBGender);
+  const pairLinks = (page) => exampleUrls(page).filter((url) => url.pathname === "/" && url.searchParams.has("parentA"));
+  const displays = (page, row, gendered = false) => {
+    const left = `${name(row.parentAId)}${gendered ? ` (${row.parentAGender.toLowerCase()})` : ""}`;
+    const right = `${name(row.parentBId)}${gendered ? ` (${row.parentBGender.toLowerCase()})` : ""}`;
+    return [left + " + " + right, right + " + " + left]
+      .some((parents) => text(page.main).includes(`${parents} → ${name(row.childId)}`));
+  };
+  const specialIndex = dataset.specialCombinations || [];
+  const indexedSpecial = (row) => specialIndex.some((special) => anyOrder(special, row.parentAId, row.parentBId));
+  const [ordinary, special] = pairLinks(breedingGuide).map(pairRows);
+  const validSpecial = special?.length === 1 ? unrestricted(special[0]) && (indexedSpecial(special[0])
+    || (!specialIndex.length && name(special[0].childId) === "Shadowbeak"
+      && [name(special[0].parentAId), name(special[0].parentBId)].sort().join("+") === "Astegon+Kitsun"))
+    : special?.length === 2 && !specialIndex.length && special[0].childId !== special[1].childId
+      && special.every((row) => [name(row.parentAId), name(row.parentBId)].sort().join("+") === "Katress+Wixen")
+      && special.map((row) => `${row.parentAGender}/${row.parentBGender}`).sort().join(",") === "FEMALE/MALE,MALE/FEMALE";
+  if (pairLinks(breedingGuide).length !== 2 || ordinary?.length !== 1 || !unrestricted(ordinary[0]) || indexedSpecial(ordinary[0])
+    || !hasReverse(ordinary[0]) || !displays(breedingGuide, ordinary[0]) || !publishedTargets(breedingGuide).includes(ordinary[0].childId)
+    || !validSpecial || !special.every((row) => hasReverse(row) && displays(breedingGuide, row, special.length === 2))
+    || anyOrder(special[0], ordinary[0].parentAId, ordinary[0].parentBId)) {
+    errors.push("/guide/: ordinary and special links must match distinct dataset pairs and their stated outcomes");
+  }
+  const homePairs = pairLinks(home).map(pairRows);
+  if (homePairs.length !== 1 || homePairs[0].length !== 1 || !unrestricted(homePairs[0][0]) || !hasReverse(homePairs[0][0])
+    || !displays(home, homePairs[0][0]) || !publishedTargets(home).includes(homePairs[0][0].childId)) {
+    errors.push("/: worked lookup must show the same relationship in both directions");
+  }
+  const preset = exampleUrls(chain).filter((url) => url.pathname === "/chain/" && url.searchParams.has("example"));
+  if (preset.length !== 1 || preset[0].hash !== "#chain-planner" || preset[0].search !== "?example=two-step") {
+    errors.push("/chain/: expected a standalone two-step preset without personal Palbox parameters");
+  }
   if (!parentA || !parentB || !child || !dataset.combinations.some((row) => unrestricted(row) && row.childId === child.id
     && ((row.parentAId === parentA.id && row.parentBId === parentB.id) || (row.parentAId === parentB.id && row.parentBId === parentA.id)))) {
     errors.push("/palcalc/: worked pair and reverse lookup must agree with the generated dataset");
@@ -354,12 +440,16 @@ if (production && guide && chain) {
     const lists = (page) => [...page.main.matchAll(/<ol\b[^>]*>([\s\S]*?)<\/ol>/gi)].map((match) => text(match[1]));
     const includesPair = (value) => [parentA, parentB, child].every((pal) => value.includes(pal.name));
     if (!lists(guide).some(includesPair)) errors.push("/palcalc/: missing worked example instructions for the linked pair");
-    const byId = new Map(dataset.pals.map((pal) => [pal.id, pal]));
     const starters = [parentA.id, parentB.id];
-    const followUps = dataset.combinations.filter((row) => unrestricted(row) && !starters.includes(row.childId) && row.childId !== child.id
-      && ((row.parentAId === child.id && starters.includes(row.parentBId)) || (row.parentBId === child.id && starters.includes(row.parentAId))));
-    const workedRoute = lists(chain).some((value) => includesPair(value) && followUps.some((row) => value.includes(byId.get(row.childId).name)));
-    if (!workedRoute) errors.push("/chain/: missing dataset-backed worked route using the first offspring as a later parent");
+    const usesMiddle = (row) => starters.some((starter) => anyOrder(row, starter, child.id));
+    const next = dataset.combinations.find((row) => unrestricted(row) && usesMiddle(row) && !starters.includes(row.childId)
+      && row.childId !== child.id && byId.get(row.childId)?.breedable);
+    const route = next && findShortestChain({ ownedIds: starters, targetId: next.childId, constraints: { excludeLegendary: false, excludeUnavailable: false }, pals: dataset.pals, combinations: dataset.combinations });
+    if (!route?.ok || route.steps.length !== 2 || route.steps[0].childId !== child.id || !usesMiddle(route.steps[1])
+      || !route.steps.every((row) => unrestricted(row) && hasReverse(row)) || !publishedTargets(chain).includes(child.id)
+      || !lists(chain).some((value) => includesPair(value) && value.includes(name(route.steps[1].childId)))) {
+      errors.push("/chain/: the preset must reproduce the published two-step route through the missing parent");
+    }
   }
 }
 
