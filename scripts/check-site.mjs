@@ -236,7 +236,10 @@ if (guide) {
   if (guide.robots !== (production ? "index,follow" : "noindex,nofollow")) errors.push("/palcalc/: incorrect robots metadata for build mode");
   for (const field of ["title", "h1", "description"]) requireTopics(`/palcalc/ ${field}`, guide[field], [/\bPalCalc\b/i]);
   if (!guide.links.includes("https://github.com/tylercamp/palcalc")) errors.push("/palcalc/: missing upstream project link in main content");
-  requireTopics("/palcalc/ decision guide", text(guide.main), [/browser/i, /independent|unofficial|not affiliated/i, /pinned|revision/i, /dataset|breeding tables/i, /parent/i, /offspring|child/i]);
+  const headings = [...guide.main.matchAll(/<h2\b[^>]*>([\s\S]*?)<\/h2>/gi)].map((match) => text(match[1]));
+  const expected = ["Looking for PalCalc?", "What you need for each route", "One target, two ways to plan", "Check the first pair in your browser", "Why game and project versions differ"];
+  if (JSON.stringify(headings) !== JSON.stringify(expected)) errors.push("/palcalc/: missing or out-of-order comparison headings");
+  requireTopics("/palcalc/ decision guide", text(guide.main), [/\bpal calc\b/i, /browser/i, /independent|unofficial|not affiliated/i, /pinned|revision/i, /dataset|breeding tables/i, /parent/i, /offspring|child/i]);
   requireTopics("/palcalc/ troubleshooting", guide.faq, [/version|patch|revision/i, /gender|variant|exclusion/i]);
 }
 
@@ -245,7 +248,7 @@ if (guide) {
 const guides = ["/how-to-use/", "/guide/breeding-basics/"];
 const requiredLinks = new Map([
   ["/", ["/palcalc/", ...guides, "/chain/"]],
-  ["/palcalc/", ["/", ...guides]],
+  ["/palcalc/", ["/", "/chain/", ...guides]],
   ["/how-to-use/", ["/palcalc/"]],
   ["/guide/breeding-basics/", ["/palcalc/", "/"]],
   ["/guide/", guides],
@@ -353,8 +356,8 @@ if (combos) {
 }
 if (chain) {
   const intent = [/\bown(?:ed)?\b|palbox/i, /target|goal/i, /chain|route|path|steps?/i];
-  requireTopics("/chain/ title", chain.title, [/Palworld Breeding Chain Calculator/i, /Palbox/i]);
-  requireTopics("/chain/ description", chain.description, [/target/i, /two-step/i, /missing parent/i, /saved Palbox/i]);
+  if (chain.title !== "Palworld Breeding Chain Calculator | Plan From Your Palbox") errors.push("/chain/: unexpected title");
+  if (chain.description !== "Choose a target and add the Pals you own. See which offspring to keep as the next parent, or follow a two-step example to breed Felbat.") errors.push("/chain/: unexpected meta description");
   requireTopics("/chain/ example FAQ", chain.faq, [/hatch/i, /original target/i, /temporary/i, /saved selection/i]);
   requireTopics("/chain/ opening", chain.lead, intent);
   requireTopics("/chain/ visible FAQ", chain.faq, [...intent, /gender|exclusion|constraint/i, /generation|limit|no route/i]);
@@ -449,6 +452,8 @@ if (production && home && guide && chain && breedingGuide) {
       || !route.steps.every((row) => unrestricted(row) && hasReverse(row)) || !publishedTargets(chain).includes(child.id)
       || !lists(chain).some((value) => includesPair(value) && value.includes(name(route.steps[1].childId)))) {
       errors.push("/chain/: the preset must reproduce the published two-step route through the missing parent");
+    } else if (name(route.steps[1].childId) !== "Felbat" || !route.steps.every((row) => displays(guide, row))) {
+      errors.push("/palcalc/: the comparison must show both steps of the verified Felbat route");
     }
   }
 }
