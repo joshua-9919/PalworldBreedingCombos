@@ -326,11 +326,19 @@ if (combos) {
     "Can Dinossom Lux breed Nyafia?",
     "Check the same pair from Nyafia’s parent list",
     "Which pair can you use?",
-    "What if you’re missing a parent?"
+    "Can you breed the missing parent?",
+    "Check another pair or plan a chain."
   ];
   const headings = [...combos.main.matchAll(/<h2\b[^>]*>([\s\S]*?)<\/h2>/gi)].map((match) => text(match[1]));
   const start = headings.indexOf(expected[0]);
-  if (start < 0 || expected.some((heading, index) => headings[start + index] !== heading)) errors.push("/combos/: missing or out-of-order partner walkthrough headings");
+  if (start < 0 || expected.some((heading, index) => headings[start + index] !== heading || headings.lastIndexOf(heading) !== start + index)) errors.push("/combos/: missing, repeated or out-of-order partner walkthrough headings");
+  const missingAt = combos.main.indexOf(`<h2>${expected[4]}</h2>`);
+  const nextAt = combos.main.indexOf(`<h2>${expected[5]}</h2>`);
+  const faqAt = combos.main.indexOf("<h2>Combo lookup FAQ</h2>");
+  const nextLinks = bodyLinks(combos.main.slice(nextAt, faqAt));
+  if (missingAt <= combos.main.indexOf("data-one-result") || faqAt <= nextAt || !nextLinks.includes("/#calculator") || !nextLinks.includes("/chain/")) {
+    errors.push("/combos/: missing-parent guidance must follow the tool and link to the calculator and Chain Planner before the FAQ");
+  }
   requireTopics("/combos/ walkthrough", text(combos.main), [/Palworld breeding combos/i, /Palworld breeding combos 1\.0/i, /breeding partners for one Pal/i]);
   for (const attr of ["data-target-select", "data-run-target", "data-target-result", "data-one-parent", "data-run-one-parent", "data-one-result"]) {
     if (!combos.main.includes(attr)) errors.push(`/combos/: missing lookup control ${attr}`);
@@ -344,14 +352,27 @@ if (combos) {
     const target = data.pals.find((pal) => pal.slug === targetLink?.searchParams.get("target"));
     const byId = new Map(data.pals.map((pal) => [pal.id, pal]));
     const copy = text(combos.main);
+    const missingSection = combos.main.slice(missingAt, nextAt);
+    const missingLinks = bodyLinks(missingSection).map((href) => new URL(href, origin));
+    const missingTarget = missingLinks.find((url) => url.pathname === "/combos/" && url.hash === "#combo-lookup" && url.searchParams.get("mode") === "target");
+    const missing = data.pals.find((pal) => pal.slug === missingTarget?.searchParams.get("target"));
     const agrees = parent?.name === "Dinossom Lux" && target?.name === "Nyafia" && data.combinations.some((row) => {
       if (row.childId !== target.id || row.parentAGender !== "WILDCARD" || row.parentBGender !== "WILDCARD") return false;
       if (row.parentAId !== parent.id && row.parentBId !== parent.id) return false;
       const partner = byId.get(row.parentAId === parent.id ? row.parentBId : row.parentAId);
-      return partner?.breedable && copy.includes(`${parent.name} + ${partner.name} → ${target.name}`)
-        && copy.includes(`+ ${partner.name} → ${target.name}`);
+      return partner?.breedable && partner.id === missing?.id && copy.includes(`${parent.name} + ${partner.name} → ${target.name}`)
+        && text(missingSection).includes(`+ ${partner.name} → ${target.name}`)
+        && missingLinks.some((url) => url.href === parentLink.href);
     });
     if (!agrees) errors.push("/combos/: published Dinossom Lux partner and Nyafia lookup links must agree with the generated data");
+    if (agrees) {
+      const sources = buildParentPairs({ targetId: missing.id, pals: data.pals, combinations: data.combinations })
+        .filter((pair) => pair.parentAGender === "WILDCARD" && pair.parentBGender === "WILDCARD"
+          && [pair.parentA, pair.parentB].every((pal) => pal?.breedable && pal.id !== missing.id && pal.id !== target.id));
+      if (sources.length && !sources.some((pair) => text(missingSection).includes(`${pair.parentA.name} + ${pair.parentB.name} → ${missing.name}`))) {
+        errors.push("/combos/: missing-parent example must match a non-circular reverse lookup result");
+      }
+    }
   }
 }
 if (chain) {
