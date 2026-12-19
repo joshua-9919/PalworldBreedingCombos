@@ -233,10 +233,16 @@ function buildNyafiaExample({ pals, combinations }) {
       && ((pair.parentAId === parent.id && pair.parentBId === partner.id)
         || (pair.parentBId === parent.id && pair.parentAId === partner.id)));
     if (!listed) continue;
+    // A first egg must not require the missing partner or Nyafia itself.
+    const sourcePair = buildParentPairs({ targetId: partner.id, pals, combinations }).find((pair) =>
+      unrestricted(pair) && [pair.parentA, pair.parentB].every((pal) =>
+        pal?.breedable && pal.id !== partner.id && pal.id !== target.id));
     return {
       partner: escapeHtml(partner.name),
       parentUrl: `/combos/?mode=one-parent&amp;parent=${encodeURIComponent(parent.slug)}#combo-lookup`,
-      targetUrl: `/combos/?mode=target&amp;target=${encodeURIComponent(target.slug)}#combo-lookup`
+      targetUrl: `/combos/?mode=target&amp;target=${encodeURIComponent(target.slug)}#combo-lookup`,
+      partnerTargetUrl: targetLookupUrl(partner),
+      sourcePair: sourcePair ? `${escapeHtml(sourcePair.parentA.name)} + ${escapeHtml(sourcePair.parentB.name)}` : null
     };
   }
   return null;
@@ -268,9 +274,15 @@ const combosBody = `<section class="page-hero shell"><p class="breadcrumb"><a hr
   ${example && (example.child !== "Nyafia" || example.parentB !== nyafia?.partner) ? `<h3>Read one real dataset result</h3><p>${pairExample}. Search for ${example.child} as the target, expand the list if needed, and look for those parents.</p>` : ""}
   </section>
   <section>
-  <h2>What if you’re missing a parent?</h2>
-  <p>If no direct pair fits your Palbox, open the <a href="/chain/">Chain Planner</a>. Choose the Pal you want as your target, add the Pals you already own with <strong>Add to my Palbox</strong>, then select <strong>Build my shortest chain</strong>.</p>
-  <p>If a route is available, follow the steps in order. An offspring from one step can supply the missing parent for a later pairing. The planner skips gender-specific combinations, so check those in the direct parent list.</p>
+  <h2>Can you breed the missing parent?</h2>
+  ${nyafia ? `<p>In <a href="${nyafia.parentUrl}">Dinossom Lux’s partner results</a>, look for <strong>+ ${nyafia.partner} → Nyafia</strong>. If you own Dinossom Lux but not ${nyafia.partner}, the next egg you need is ${nyafia.partner}.</p>
+  <p><a href="${nyafia.partnerTargetUrl}">Set ${nyafia.partner} as the Target Pal</a> to see which pairs can produce it. ${nyafia.sourcePair ? `One option is <strong>${nyafia.sourcePair} → ${nyafia.partner}</strong>. If you own both parents, hatch ${nyafia.partner} first, then breed it with Dinossom Lux to get Nyafia.` : `Look for a pair you own that does not already require ${nyafia.partner}. If you find one, hatch ${nyafia.partner} first, then pair it with Dinossom Lux to breed Nyafia.`}</p>` : `<p>In the <a href="#oneParent">one-parent lookup</a>, find Nyafia after the arrow and read the partner before it. If you don’t own that partner, enter its name in <a href="#targetPal">Target Pal</a> and select <strong>Find parent combinations</strong>.</p>
+  <p>Look for a pair you own that can produce the missing parent without already requiring it. Hatch that offspring first, then use it in the original pair. This preview does not contain a verified Nyafia route.</p>`}
+  </section>
+  <section>
+  <h2>Check another pair or plan a chain.</h2>
+  <p>${nyafia ? `<a href="${nyafia.targetUrl}">Compare other parent pairs for Nyafia</a>` : `<a href="#targetPal">Compare other pairs for your target</a>`}, or <a href="/#calculator">check the offspring of two Pals you own</a>. Match the exact variants and any gender requirements before breeding.</p>
+  <p>If no direct pair fits your Palbox, open the <a href="/chain/">Chain Planner</a>. Set your original target, add the Pals you own with <strong>Add to my Palbox</strong>, then select <strong>Build my shortest chain</strong>. Follow the steps in order and keep any offspring needed as a later parent. The planner skips gender-specific combinations.</p>
   </section>
   <h2>Combo lookup FAQ</h2><details open><summary>How do I search parent pairs for a target pal?</summary><p>Enter the target pal in the lookup above and read the parent pairs in the result on this page.</p></details><details><summary>Can I start from one parent?</summary><p>Yes. One parent lookup stays on this page, in the field next to the target pal search.</p></details><details><summary>What if the result has no direct pair I can use?</summary><p>Open the chain planner and start from Pals already in your Palbox.</p></details></div></section>`;
 
