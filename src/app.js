@@ -118,6 +118,7 @@ function initTargetLookup(params) {
   const oneParentOutput = document.querySelector("[data-one-result]");
   const runButton = document.querySelector("[data-run-target]");
   if (!input || !output) return;
+  const onHome = Boolean(input.closest("[data-home-target]"));
   const render = () => {
     output.classList.remove("hidden");
     oneParentOutput?.classList.add("hidden");
@@ -138,6 +139,9 @@ function initTargetLookup(params) {
       const visiblePairs = showAll ? pairs : pairs.slice(0, 24);
       output.classList.add("result-ready");
       output.innerHTML = `<p class="result-label">Direct parent combinations</p><h3>${escapeHtml(target.name)}</h3><p class="result-count">Showing ${visiblePairs.length.toLocaleString()} of ${pairs.length.toLocaleString()} validated pairs</p><div class="pair-list">${visiblePairs.map((pair) => `<div class="pair-row"><span>${escapeHtml(pair.parentA.name)}${pair.parentAGender !== "WILDCARD" ? ` (${escapeHtml(pair.parentAGender.toLowerCase())})` : ""}</span><span>+</span><span>${escapeHtml(pair.parentB.name)}${pair.parentBGender !== "WILDCARD" ? ` (${escapeHtml(pair.parentBGender.toLowerCase())})` : ""}</span></div>`).join("")}</div>${!showAll && pairs.length > visiblePairs.length ? `<button class="button secondary result-more" type="button" data-show-all-pairs>Show all ${pairs.length.toLocaleString()} combinations</button>` : ""}${shareMarkup()}${metaMarkup()}`;
+      if (onHome) {
+        output.querySelector(".result-count").insertAdjacentHTML("afterend", `<p>Missing a parent? <a class="text-link" href="/chain/?target=${encodeURIComponent(target.slug)}#chain-planner">Plan for ${escapeHtml(target.name)} from your Palbox →</a> The planner skips gender-specific pairs.</p>`);
+      }
       output.querySelector("[data-show-all-pairs]")?.addEventListener("click", () => renderPairs(true));
     };
     track("result", { mode: "target", target: target.slug, resultCount: pairs.length });
@@ -151,6 +155,9 @@ function initTargetLookup(params) {
     render();
   });
   runButton?.addEventListener("click", render);
+  // The home mode tab opens an empty lookup; shared selections still use strict validation.
+  if (onHome && params.getAll("mode").length === 1 && !params.has("target")
+    && !["parent", "parentA", "parentB"].some((key) => params.has(key))) return;
   if (params.has("target") || params.get("mode") === "target") {
     const target = sharedPal(params, "target");
     if (!target || params.getAll("mode").length > 1 || (params.has("mode") && params.get("mode") !== "target")
@@ -251,6 +258,8 @@ function initChainExample(form, output, params) {
   // This branch never mounts the Palbox editor or its persistence handlers.
   const panel = form.querySelector(".inputs-panel");
   const heading = form.closest(".workbench")?.querySelector(".workbench-head");
+  const intro = document.querySelector("[data-chain-intro]");
+  if (intro) intro.textContent = "This temporary example leaves your saved Palbox unchanged.";
   const exit = '<a class="button secondary full" href="/chain/#chain-planner" data-exit-example>Return to my Palbox</a>';
   if (heading) heading.innerHTML = '<div><p class="section-kicker">Two-step example</p><h2>Try a temporary starting pair</h2></div><p>This example does not read or change your saved Palbox.</p>';
   const valid = params.getAll("example").length === 1 && params.get("example") === "two-step"
@@ -393,10 +402,16 @@ function initChain(params) {
 async function start() {
   if (!document.querySelector("[data-parents-form], [data-target-select], [data-one-parent], [data-chain-form]")) return;
   const params = new URLSearchParams(location.search);
-  // The home URL contract also accepts target mode; All Combos owns its UI.
-  if (params.get("mode") === "target" && document.querySelector("[data-parents-form]")) {
-    location.replace(`/combos/${location.search}`);
-    return;
+  // Home target URLs use the existing reverse lookup without changing All Combos.
+  const targetTemplate = document.querySelector("#home-target-template");
+  if (targetTemplate && params.get("mode") === "target") {
+    document.querySelector("[data-parents-form]").replaceWith(targetTemplate.content.cloneNode(true));
+    const parentsTab = document.querySelector("[data-home-parents-tab]");
+    const targetTab = document.querySelector("[data-home-target-tab]");
+    parentsTab.classList.remove("active");
+    parentsTab.removeAttribute("aria-current");
+    targetTab.classList.add("active");
+    targetTab.setAttribute("aria-current", "page");
   }
   // Do not allow native GET submission to expose owned IDs while data loads.
   document.querySelector("[data-chain-form]")?.addEventListener("submit", (event) => event.preventDefault());
