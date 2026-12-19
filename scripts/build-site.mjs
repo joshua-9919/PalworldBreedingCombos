@@ -10,7 +10,9 @@ const root = resolve(import.meta.dirname, "..");
 const out = join(root, "dist");
 const fixtureMode = process.argv.includes("--fixture");
 const productionMode = process.argv.includes("--production");
-const analyticsEnabled = productionMode && process.env.NEXT_PUBLIC_BUILD_ENV === "production";
+// The static production command is authoritative when no environment override is supplied.
+// An explicit non-production override must still suppress both loaders and CSP permissions.
+const analyticsEnabled = productionMode && (process.env.NEXT_PUBLIC_BUILD_ENV ?? "production") === "production";
 const candidateIndex = process.argv.indexOf("--candidate");
 const candidateMode = candidateIndex >= 0;
 if ([fixtureMode, candidateMode, productionMode].filter(Boolean).length !== 1) throw new Error("Choose exactly one build mode: --fixture, --candidate <dataset>, or --production");
