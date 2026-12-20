@@ -482,25 +482,41 @@ const palcalcBody = prosePage(
   <p>For help with the fields, follow <a href="/how-to-use/">How to Use the Calculator</a>. If you are still setting up a Breeding Farm, start with <a href="/guide/breeding-basics/">breeding basics, Cake and eggs</a>.</p>`
 );
 
+const confirmsFelbatWalkthrough = (() => {
+  const [nyafiaParent, dinossomLux, felbat] = ["Nyafia", "Dinossom Lux", "Felbat"]
+    .map((name) => dataset.pals.find((pal) => pal.name === name));
+  if (!nyafiaParent?.breedable || !dinossomLux?.breedable || !felbat || !dataset.combinations) return false;
+  const [a, b] = [nyafiaParent.id, dinossomLux.id].sort();
+  const matches = dataset.combinations.filter((row) => row.parentAId === a && row.parentBId === b);
+  return matches.length === 1 && matches[0].childId === felbat.id;
+})();
+
 const howToBody = prosePage(
   "How to Use the Palworld Breeding Calculator",
   "Choose the workflow that matches what you know, then follow a short example from input to result.",
-  `<div class="short-answer"><strong>Start here</strong><p>You do not need to understand Palworld's hidden breeding rules. Use the breeding calculator when you already have a pair, use a target when you know the Pal you want, or use the Chain Planner when you want a route from Pals in your Palbox. One parent lookup stays on All Combos.</p></div>
-  <h2>Pick the mode you actually have</h2>
-  <h2>Choose the right calculator mode</h2>
-  <div class="mode-guide-grid">
-    <article><h3>I have two parents</h3><p>Use the <a href="/#calculator">breeding calculator</a> to see which child their egg produces.</p></article>
-    <article><h3>I want a specific Pal</h3><p>Use <a href="/combos/">All Combos</a> to work backward from your target.</p></article>
-    <article><h3>I know one parent</h3><p>Use <a href="/combos/">All Combos</a> when you know one parent.</p></article>
-    <article><h3>I want to use Pals I own</h3><p>Use the <a href="/chain/">Chain Planner</a> to build a route from your local Palbox list.</p></article>
-  </div>
-  <h2>Two parents on the calculator</h2>
-  <h2>1. Calculate the child from two parents</h2>
-  <ol class="breeding-steps"><li>Open <a href="/#calculator">Calculator</a>.</li><li>Search for <strong>Parent 1</strong> and <strong>Parent 2</strong> by English name or Paldeck number.</li><li>Select <strong>Calculate offspring</strong>.</li><li>Review the child, rule type, verification status and data version.</li></ol>
-  ${example ? `<div class="notice"><strong>Example:</strong> ${pairExample} in the active dataset.</div>` : ""}
-  <h2>Target parents on All Combos</h2>
-  <h2>2. Find parents for a target Pal</h2>
-  <ol class="breeding-steps"><li>Open <a href="/combos/">All Combos</a>.</li><li>Enter the Pal you want in <strong>Target Pal</strong>.</li><li>Select <strong>Find parent combinations</strong>, or press Enter.</li><li>Compare the first results or select <strong>Show all combinations</strong>.</li></ol>
+  `<h2>Check the same egg both ways</h2>
+  <div class="short-answer"><strong>Start here</strong><p>Here’s how to use the Palworld breeding calculator to check one egg twice: start with Nyafia and Dinossom Lux to see what hatches, then start with Felbat to look for those same parents together.</p></div>
+  ${confirmsFelbatWalkthrough ? "" : `<p class="notice">This build’s dataset does not confirm Nyafia and Dinossom Lux as a Felbat pair. Follow the example with a dataset that includes the recorded pair, or try two Pals from the current roster.</p>`}
+  <h2>Enter Nyafia and Dinossom Lux</h2>
+  <ol class="breeding-steps">
+    <li>Open <a href="/#calculator">Parents → Child on the homepage</a>.</li>
+    <li>Type <strong>Nyafia</strong> in <strong>Parent 1</strong> and <strong>Dinossom Lux</strong> in <strong>Parent 2</strong>. Pick the exact name from each field’s suggestions, especially the <strong>Lux</strong> variant.</li>
+    <li>Select <strong>Calculate offspring</strong>. Below the inputs, check for <strong>Felbat</strong> under <strong>Expected offspring</strong>.</li>
+  </ol>
+  <h2>Find the pair in Felbat’s parent list</h2>
+  <ol class="breeding-steps">
+    <li>Switch to <a href="/?mode=target#calculator">Target → Parents on the homepage</a>. In <strong>Target Pal</strong>, enter <strong>Felbat</strong>, choose its suggestion and select <strong>Find parent combinations</strong>.</li>
+    <li>Under <strong>Direct parent combinations</strong>, confirm that the heading says <strong>Felbat</strong>. The list starts with up to 24 pairs. If the count shows more pairs than are visible, select the <strong>Show all</strong> button below the rows; its label includes the total number of combinations.</li>
+    <li>Look for <strong>Nyafia</strong> and <strong>Dinossom Lux</strong> on the same row, separated by a plus sign. Either order matches. If a row shows gender labels, read each label next to its parent’s name.</li>
+  </ol>
+  <h2>What if the pair isn’t visible?</h2>
+  <ul>
+    <li><strong>Check the count first.</strong> If it still shows only part of the list, expand the results before searching for either name. Running the lookup again can bring back the shorter list. Palbox exclusions belong to the Chain Planner; they do not filter this list.</li>
+    <li><strong>Check the selections.</strong> If the result heading isn’t Felbat, or you get <strong>No validated result</strong>, choose Felbat from the suggestions and run the lookup again. On the forward lookup, make sure you picked Dinossom Lux, not Dinossom.</li>
+    <li><strong>Check the data version.</strong> If the pair is still missing when the count shows the full list, rerun the forward lookup and compare the game version and dataset shown with both results. Don’t assume the pair is confirmed if the two lookups disagree.</li>
+  </ul>
+  <h2>Try your own pair</h2>
+  <p>Pick two Pals in <a href="/#calculator">Parents → Child</a> and calculate their offspring. Then enter that offspring in <a href="/?mode=target#calculator">Target → Parents</a>, expand the list if needed and look for your original pair. If you only know one parent, use All Combos; if no direct pair fits your Palbox, try the Chain Planner below.</p>
   <h2>One parent stays on All Combos</h2>
   <h2>3. Start with one parent</h2>
   <ol class="breeding-steps"><li>Open <a href="/combos/">All Combos</a>.</li><li>Enter a Pal you already know.</li><li>Select <strong>Find partners and offspring</strong>, or press Enter.</li><li>Review each partner and the child that pair can produce.</li></ol>
@@ -508,8 +524,6 @@ const howToBody = prosePage(
   <h2>4. Build a breeding chain from your Palbox</h2>
   <ol class="breeding-steps"><li>Open the <a href="/chain/">Chain Planner</a> and choose your target Pal.</li><li>Search for each Pal you already own and select <strong>Add to my Palbox</strong>.</li><li>Optionally exclude legendary or unavailable Pals.</li><li>Select <strong>Build my shortest chain</strong>.</li><li>Keep each child that appears as a parent in a later step.</li></ol>
   <p>Your selected Palbox list stays in this browser. The site does not require a save-file upload. If you were looking for the upstream project, <a href="/palcalc/">compare PalCalc with this browser lookup</a> before choosing a tool.</p>
-  <h2>Name did not match</h2>
-  <details open><summary>I entered a name but nothing happened</summary><p>Choose a Pal from the suggestions, then use the action button or press Enter. Check the spelling if the site shows an invalid-selection message.</p></details>
   <h2>Key terms in plain English</h2>
   <dl class="term-glossary"><div><dt>Pal</dt><dd>A creature used in battle, base work or breeding.</dd></div><div><dt>Parent</dt><dd>One of the two Pals placed in the Breeding Farm.</dd></div><div><dt>Target Pal</dt><dd>The species you want the egg to produce.</dd></div><div><dt>Palbox</dt><dd>The Pals you already own in your save.</dd></div><div><dt>Offspring</dt><dd>The child Pal that comes from the egg.</dd></div><div><dt>Breeding chain</dt><dd>Several steps where one child becomes a later parent.</dd></div></dl>
   <h2>Common problems</h2>
@@ -525,10 +539,11 @@ const breadcrumbs = (path, name) => ({ "@type":"BreadcrumbList", "itemListElemen
 ] });
 const graph = (...items) => ({ "@context":"https://schema.org", "@graph":items });
 const howToSchema = { "@type":"HowTo", "name":"How to Use the Palworld Breeding Calculator", "step":[
-  { "@type":"HowToStep", "name":"Choose a calculator mode", "text":"Start from two parents, a target Pal, one known parent, or Pals already in your Palbox." },
-  { "@type":"HowToStep", "name":"Enter Pal names", "text":"Search by English Pal name or Paldeck number and choose a suggestion." },
-  { "@type":"HowToStep", "name":"Run the calculation", "text":"Use the action button or press Enter where supported." },
-  { "@type":"HowToStep", "name":"Review the result", "text":"Check the offspring or chain together with the displayed game and dataset version." }
+  { "@type":"HowToStep", "name":"Check the same egg both ways", "text":"Start with two parents, then look up the offspring to compare its direct parent pairs." },
+  { "@type":"HowToStep", "name":"Enter Nyafia and Dinossom Lux", "text":"Choose Nyafia as Parent 1 and Dinossom Lux as Parent 2. Select Calculate offspring and check for Felbat." },
+  { "@type":"HowToStep", "name":"Find the pair in Felbat’s parent list", "text":"In Target → Parents, choose Felbat and select Find parent combinations. Expand the list if needed and check that Nyafia and Dinossom Lux appear in the same row." },
+  { "@type":"HowToStep", "name":"What if the pair isn’t visible?", "text":"Check the displayed pair count, the exact Pal selections, and the game and dataset versions shown with the results." },
+  { "@type":"HowToStep", "name":"Try your own pair", "text":"Calculate the offspring of two other Pals, then look up that offspring and find your original pair." }
 ] };
 const webApp = (name, url) => ({ "@type":"WebApplication", name, url, "applicationCategory":"GameApplication", "operatingSystem":"Any", "isAccessibleForFree":true });
 const article = (name, path) => ({ "@type":"Article", "headline":name, "mainEntityOfPage":`${origin}${path}`, "author":{ "@type":"Organization", "name":"Palworld Breeding Combos" } });
