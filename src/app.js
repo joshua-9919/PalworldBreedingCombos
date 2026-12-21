@@ -238,12 +238,12 @@ function twoStepExample() {
   const unrestricted = (row) => row.parentAGender === "WILDCARD" && row.parentBGender === "WILDCARD";
   const usesMiddle = (row) => (row.parentAId === middle.id && ownedIds.includes(row.parentBId))
     || (row.parentBId === middle.id && ownedIds.includes(row.parentAId));
-  const second = rows.find((row) => unrestricted(row) && usesMiddle(row)
-    && row.childId !== middle.id && !ownedIds.includes(row.childId) && palsById.get(row.childId)?.breedable);
-  if (!second) return null;
-  const target = palsById.get(second.childId);
+  const target = resolvePal("Felbat");
+  if (!target?.breedable || middle.name !== "Nyafia") return null;
   const result = findShortestChain({ ownedIds, targetId: target.id, constraints: { excludeLegendary: false, excludeUnavailable: false }, pals: dataset.pals, combinations: rows });
+  const [a, b] = canonicalPair(...ownedIds);
   if (!result.ok || result.steps.length !== 2 || result.steps[0].childId !== middle.id
+    || result.steps[0].parentAId !== a || result.steps[0].parentBId !== b
     || !usesMiddle(result.steps[1]) || result.steps[1].childId !== target.id) return null;
   for (const step of result.steps) {
     const direct = findChild(step.parentAId, step.parentBId);
@@ -272,11 +272,11 @@ function initChainExample(form, output, params) {
     }
     const { starters, middle, target, result } = example;
     if (!panel.querySelector("[data-run-example]")) {
-      panel.innerHTML = `<label for="chainTarget">Target Pal</label><input class="select-native pal-search" type="text" id="chainTarget" name="target" readonly value="${escapeHtml(displayPal(target))}"><p class="section-kicker">Temporary starting Pals</p><p class="example-starters">${starters.map((pal) => escapeHtml(pal.name)).join(" + ")}</p><small class="field-help">Both exclusions are off. Only these two Pals are used for this calculation.</small><button class="button primary full" type="submit" data-run-example>Run example again</button>${exit}`;
+      panel.innerHTML = `<label for="chainTarget">Target Pal</label><input class="select-native pal-search" type="text" id="chainTarget" name="target" readonly value="${escapeHtml(displayPal(target))}"><p class="section-kicker">Temporary starting Pals</p><p class="example-starters">${starters.map((pal) => escapeHtml(pal.name)).join(" + ")}</p><button class="button primary full" type="submit" data-run-example>Run example again</button><small class="field-help">Both exclusions are off. Only these two Pals are used for this calculation.</small>${exit}`;
     }
     updateQuery({ example: "two-step" });
     renderChainResult(output, target, result);
-    output.querySelector(".pair-list").insertAdjacentHTML("afterend", `<p>Missing ${escapeHtml(middle.name)}? Hatch it in step 1, then use it as a parent in step 2. <a class="text-link" href="/combos/?target=${encodeURIComponent(middle.slug)}">See other pairs for ${escapeHtml(middle.name)} →</a></p>`);
+    output.querySelector(".pair-list").insertAdjacentHTML("afterend", `<p>Hatch and keep ${escapeHtml(middle.name)} from step 1. Use it as a parent in step 2 to breed ${escapeHtml(target.name)}. <a class="text-link" href="/combos/?target=${encodeURIComponent(middle.slug)}">See other pairs for ${escapeHtml(middle.name)} →</a></p>`);
   };
   form.addEventListener("submit", (event) => { event.preventDefault(); run(); });
   run();
