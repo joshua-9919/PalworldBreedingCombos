@@ -233,15 +233,12 @@ function twoStepExample() {
   const ownedIds = starters.map((pal) => pal.id);
   const first = findChild(...ownedIds);
   const middle = first.child;
-  if (!first.ok || !middle?.breedable || ownedIds.includes(middle.id)) return null;
+  const target = resolvePal("Felbat");
+  if (!first.ok || !middle?.breedable || middle.name !== "Nyafia" || ownedIds.includes(middle.id) || !target?.breedable) return null;
   const rows = combinations();
   const unrestricted = (row) => row.parentAGender === "WILDCARD" && row.parentBGender === "WILDCARD";
   const usesMiddle = (row) => (row.parentAId === middle.id && ownedIds.includes(row.parentBId))
     || (row.parentBId === middle.id && ownedIds.includes(row.parentAId));
-  const second = rows.find((row) => unrestricted(row) && usesMiddle(row)
-    && row.childId !== middle.id && !ownedIds.includes(row.childId) && palsById.get(row.childId)?.breedable);
-  if (!second) return null;
-  const target = palsById.get(second.childId);
   const result = findShortestChain({ ownedIds, targetId: target.id, constraints: { excludeLegendary: false, excludeUnavailable: false }, pals: dataset.pals, combinations: rows });
   if (!result.ok || result.steps.length !== 2 || result.steps[0].childId !== middle.id
     || !usesMiddle(result.steps[1]) || result.steps[1].childId !== target.id) return null;
@@ -259,7 +256,7 @@ function initChainExample(form, output, params) {
   const panel = form.querySelector(".inputs-panel");
   const heading = form.closest(".workbench")?.querySelector(".workbench-head");
   const intro = document.querySelector("[data-chain-intro]");
-  if (intro) intro.textContent = "This temporary example leaves your saved Palbox unchanged.";
+  if (intro) intro.textContent = "Run the example without changing your saved Palbox.";
   const exit = '<a class="button secondary full" href="/chain/#chain-planner" data-exit-example>Return to my Palbox</a>';
   if (heading) heading.innerHTML = '<div><p class="section-kicker">Two-step example</p><h2>Try a temporary starting pair</h2></div><p>This example does not read or change your saved Palbox.</p>';
   const valid = params.getAll("example").length === 1 && params.get("example") === "two-step"
@@ -272,7 +269,7 @@ function initChainExample(form, output, params) {
     }
     const { starters, middle, target, result } = example;
     if (!panel.querySelector("[data-run-example]")) {
-      panel.innerHTML = `<label for="chainTarget">Target Pal</label><input class="select-native pal-search" type="text" id="chainTarget" name="target" readonly value="${escapeHtml(displayPal(target))}"><p class="section-kicker">Temporary starting Pals</p><p class="example-starters">${starters.map((pal) => escapeHtml(pal.name)).join(" + ")}</p><small class="field-help">Both exclusions are off. Only these two Pals are used for this calculation.</small><button class="button primary full" type="submit" data-run-example>Run example again</button>${exit}`;
+      panel.innerHTML = `<label for="chainTarget">Target Pal</label><input class="select-native pal-search" type="text" id="chainTarget" name="target" readonly value="${escapeHtml(displayPal(target))}"><p class="example-starters">Temporary starting Pals: ${starters.map((pal) => escapeHtml(pal.name)).join(" + ")}</p><button class="button primary full" type="submit" data-run-example>Run example again</button><small class="field-help">Both exclusions are off. Only these two Pals are used for this calculation.</small>${exit}`;
     }
     updateQuery({ example: "two-step" });
     renderChainResult(output, target, result);
