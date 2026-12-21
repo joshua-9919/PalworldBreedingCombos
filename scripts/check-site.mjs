@@ -399,6 +399,39 @@ if (production && home && guide && chain && breedingGuide) {
   const dataset = JSON.parse(await readFile(dataFile, "utf8"));
   const revision = dataset.manifest?.sourceRevision;
   if (!revision || !text(guide.main).includes(revision)) errors.push("/palcalc/: active source revision missing from guide");
+
+  // Compare the published guide with the approved refresh, not the older README pin.
+  const evidence = async (path) => JSON.parse(await readFile(new URL(`../data/${path}`, import.meta.url), "utf8"));
+  const [approval, ledger, samples] = await Promise.all([
+    evidence("approvals/owner-dataset-update-2026-10-04.json"),
+    evidence("source-ledger/palcalc-v1.22.0.candidate.json"),
+    evidence("verification/cross-source-samples.json")
+  ]);
+  const release = ledger.datasetVersion.split("-").at(-1);
+  const approvedVersion = `${ledger.datasetVersion}-owner-approved-${approval.approvedAt.slice(0, 10).replaceAll("-", "")}`;
+  const sourceTables = ledger.sources.filter((source) => /\/PalCalc\.Model\/(db|breeding)\.json$/.test(source.locator));
+  const sourceCommit = sourceTables[0]?.revision.match(/commit ([a-f0-9]{40})/)?.[1];
+  const { gameVersion, datasetVersion, verificationStatus } = dataset.manifest;
+  const rosterSample = samples.sources.find((source) => source.sourceId === "palworld-tools-build-24088745");
+  const [, coverage = "", worked = ""] = breedingGuide.main.split(/<h2\b[^>]*>/i);
+  const relationship = "Lamball + Nitewing → Kelpsea";
+  if (ledger.review.status !== "verified" || verificationStatus !== "verified" || datasetVersion !== approvedVersion
+    || !approval.updateScope.basis.includes(`to ${release}`) || sourceTables.length !== 2
+    || !sourceTables.every((source) => source.revision.startsWith(`${release} `) && source.revision === sourceTables[0].revision)
+    || !(revision?.includes(release) || (sourceCommit && revision?.includes(sourceCommit)))
+    || !/^1\.0\b/.test(gameVersion) || !rosterSample?.independenceNote.includes("1.0 calculator")
+    || !["Lamball", "Nitewing"].every((name) => {
+      const sample = rosterSample.assertions.find((row) => row.name === name);
+      return sample && dataset.pals.some((pal) => pal.name === name && pal.breedingPower === sample.breedingPower
+        && Number(pal.paldexNo) === Number(sample.paldexNo));
+    })) errors.push("/guide/: game or source metadata disagrees with the approved dataset and verification evidence");
+  if (!coverage.startsWith("Which game version does the calculator cover?</h2>")
+    || !text(coverage).includes(`Palworld ${gameVersion}`) || !text(coverage).includes(`PalCalc ${release}`)
+    || !/source, not a Palworld patch/i.test(text(coverage)) || !bodyLinks(coverage).includes("/data-sources/")
+    || !worked.startsWith(`Check ${relationship}</h2>`) || text(breedingGuide.main).split(relationship).length !== 2
+    || !text(worked).includes("Palworld 1.0 breeding calculator")) {
+    errors.push("/guide/: expected version coverage and source distinction followed by one Kelpsea example");
+  }
   const examples = guide.links.filter((href) => href.startsWith("/")).map((href) => new URL(href, origin));
   const pair = examples.find((url) => url.pathname === "/" && url.searchParams.get("mode") === "parents");
   const reverse = examples.find((url) => url.pathname === "/combos/" && url.searchParams.has("target"));
@@ -436,6 +469,20 @@ if (production && home && guide && chain && breedingGuide) {
   const specialIndex = dataset.specialCombinations || [];
   const indexedSpecial = (row) => specialIndex.some((special) => anyOrder(special, row.parentAId, row.parentBId));
   const [ordinary, special] = pairLinks(breedingGuide).map(pairRows);
+  const workedUrls = bodyLinks(worked).map((href) => new URL(href, origin));
+  const [forwardLookup, reverseLookup] = workedUrls;
+  const kelpseaTargets = exampleUrls(breedingGuide).filter((url) => bySlug.get(url.searchParams.get("target"))?.name === "Kelpsea");
+  const kelpsea = bySlug.get(reverseLookup?.searchParams.get("target"));
+  const validGuideLookup = workedUrls.length === 2 && forwardLookup.origin === origin && reverseLookup.origin === origin
+    && forwardLookup.href === pairLinks(breedingGuide)[0]?.href
+    && bySlug.get(forwardLookup.searchParams.get("parentA"))?.name === "Lamball"
+    && bySlug.get(forwardLookup.searchParams.get("parentB"))?.name === "Nitewing"
+    && reverseLookup.pathname === "/" && reverseLookup.hash === "#calculator"
+    && hasParams(reverseLookup, ["mode", "target"]) && reverseLookup.searchParams.get("mode") === "target"
+    && kelpseaTargets.length === 1 && kelpseaTargets[0].href === reverseLookup.href
+    && kelpsea?.name === "Kelpsea" && ordinary?.length === 1 && ordinary[0].childId === kelpsea.id
+    && hasReverse(ordinary[0]);
+  if (!validGuideLookup) errors.push("/guide/: expected one prefilled homepage lookup per direction for Lamball, Nitewing and Kelpsea");
   const validSpecial = special?.length === 1 ? unrestricted(special[0]) && (indexedSpecial(special[0])
     || (!specialIndex.length && name(special[0].childId) === "Shadowbeak"
       && [name(special[0].parentAId), name(special[0].parentBId)].sort().join("+") === "Astegon+Kitsun"))
@@ -443,7 +490,7 @@ if (production && home && guide && chain && breedingGuide) {
       && special.every((row) => [name(row.parentAId), name(row.parentBId)].sort().join("+") === "Katress+Wixen")
       && special.map((row) => `${row.parentAGender}/${row.parentBGender}`).sort().join(",") === "FEMALE/MALE,MALE/FEMALE";
   if (pairLinks(breedingGuide).length !== 2 || ordinary?.length !== 1 || !unrestricted(ordinary[0]) || indexedSpecial(ordinary[0])
-    || !hasReverse(ordinary[0]) || !displays(breedingGuide, ordinary[0]) || !publishedTargets(breedingGuide).includes(ordinary[0].childId)
+    || !hasReverse(ordinary[0]) || !displays(breedingGuide, ordinary[0]) || !validGuideLookup
     || !validSpecial || !special.every((row) => hasReverse(row) && displays(breedingGuide, row, special.length === 2))
     || anyOrder(special[0], ordinary[0].parentAId, ordinary[0].parentBId)) {
     errors.push("/guide/: ordinary and special links must match distinct dataset pairs and their stated outcomes");
