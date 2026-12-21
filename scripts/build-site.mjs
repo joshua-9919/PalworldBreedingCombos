@@ -127,6 +127,7 @@ const pinterestDomainVerification = '<meta name="p:domain_verify" content="876c1
 
 const parentsUrl = (first, second) => `/?mode=parents&amp;parentA=${encodeURIComponent(first.slug)}&amp;parentB=${encodeURIComponent(second.slug)}#calculator`;
 const targetLookupUrl = (pal) => `/combos/?mode=target&amp;target=${encodeURIComponent(pal.slug)}#combo-lookup`;
+const homeTargetUrl = (pal) => `/?mode=target&amp;target=${encodeURIComponent(pal.slug)}#calculator`;
 const chainExampleUrl = "/chain/?example=two-step#chain-planner";
 
 // Publish a reproducible two-generation example only when both lookup modes agree.
@@ -261,7 +262,10 @@ function buildNyafiaExample({ pals, combinations }) {
 const nyafia = fixtureMode ? null : buildNyafiaExample(dataset);
 if (productionMode && !nyafia) throw new Error("The Dinossom Lux and Nyafia example must agree in the one-parent and target lookups");
 
-const combosBody = `<section class="page-hero shell"><p class="breadcrumb"><a href="/">Calculator</a> / All Combos</p><h1>Palworld Breeding Combos</h1><p class="lede">Search Palworld Breeding Combos 1.0 by target to compare validated parent pairs, or start with a Pal you own to see which offspring it can produce.</p><a class="text-link" href="#combo-guide">Follow the Dinossom Lux example →</a></section><section class="workbench shell" id="combo-lookup"><div class="workbench-head"><div><p class="section-kicker">Reverse lookup</p><h2>Browse breeding combos by Pal</h2></div><p>${fixtureMode ? "Fixture results are synthetic and always labeled." : candidateMode ? "Candidate results are review-only and always labeled." : "Results use the active production dataset shown above."}</p></div><div class="calculator-grid"><div class="inputs-panel"><label for="targetPal">Target Pal</label><small class="field-help">The target is the Pal you want the egg to produce.</small>${palInput({ id:"targetPal", attrs:"data-target-select" })}<div class="field-divider" aria-hidden="true"></div><label for="oneParent">Or start with one parent</label><small class="field-help">Use this when you know one Pal but need possible breeding partners.</small>${palInput({ id:"oneParent", attrs:"data-one-parent" })}${palDatalist}</div><div><output class="result-panel" data-target-result aria-live="polite"><p class="result-label">Direct parent combinations</p><h3>Choose a target Pal</h3><p>Select a target to search the active dataset.</p></output><output class="result-panel hidden" data-one-result aria-live="polite"></output></div></div></section><section class="content-page"><div class="shell prose"><section id="combo-guide">
+const combosBody = `<section class="tool-heading shell"><p class="breadcrumb"><a href="/">Calculator</a> / All Combos</p><h1>Palworld Breeding Combos</h1><p class="lede">Enter a target Pal or one parent you own.</p></section>
+  <section class="workbench shell tool-workbench" id="combo-lookup" aria-label="Breeding combo lookup"><div class="calculator-grid"><div class="inputs-panel"><label for="targetPal">Target Pal</label>${palInput({ id:"targetPal", attrs:'aria-describedby="combo-target-help" data-target-select' })}<div class="field-divider" aria-hidden="true"></div><label for="oneParent">Or start with one parent</label>${palInput({ id:"oneParent", attrs:'aria-describedby="combo-parent-help" data-one-parent' })}${palDatalist}</div><div><output class="result-panel" data-target-result aria-live="polite"><p class="result-label">Direct parent combinations</p><h3>Choose a target Pal</h3><p>Select a target to search the active dataset.</p></output><output class="result-panel hidden" data-one-result aria-live="polite"></output></div></div>
+  <div class="workbench-head"><div><p class="section-kicker">Reverse lookup</p><h2>Browse breeding combos by Pal</h2><a class="text-link" href="#combo-guide">Follow the Dinossom Lux example →</a></div><p>${fixtureMode ? "Fixture results are synthetic and always labeled." : candidateMode ? "Candidate results are review-only and always labeled." : "Results use the active production dataset shown above."}</p></div></section>
+  <section class="content-page"><div class="shell prose"><p>Search Palworld Breeding Combos 1.0 by target to compare validated parent pairs, or start with a Pal you own to see which offspring it can produce.</p><p id="combo-target-help">The target is the Pal you want the egg to produce.</p><p id="combo-parent-help">Use the one-parent field when you know one Pal but need possible breeding partners.</p><section id="combo-guide">
   <h2>Find a partner for a Pal you own</h2>
   <p>To find breeding partners for one Pal, enter its English name or Paldeck number in <a href="#oneParent">Or start with one parent</a>. Choose a suggestion and select <strong>Find partners and offspring</strong>.</p>
   <p>Under <strong>Partner results</strong>, each row shows a possible partner after the plus sign and the offspring after the arrow. The Pal you selected stays at the top of the list.</p>
@@ -343,7 +347,7 @@ function buildGuidePairs({ pals, combinations, specialCombinations }) {
     return {
       first: escapeHtml(first.name), second: escapeHtml(second.name), child: escapeHtml(child.name),
       firstNo: escapeHtml(first.paldexNo), secondNo: escapeHtml(second.paldexNo),
-      pairUrl: parentsUrl(first, second), targetUrl: targetLookupUrl(child)
+      pairUrl: parentsUrl(first, second), targetUrl: homeTargetUrl(child)
     };
   }
 
@@ -390,7 +394,6 @@ function buildGuidePairs({ pals, combinations, specialCombinations }) {
 const guidePairs = fixtureMode ? null : buildGuidePairs(dataset);
 if (productionMode && !guidePairs) throw new Error("The breeding guide examples do not match the active pair data");
 const guideHeading = "Palworld 1.0 Breeding Calculator Guide";
-const homeTargetUrl = (pal) => `/?mode=target&amp;target=${encodeURIComponent(pal.slug)}#calculator`;
 const plannerUrl = (pal) => `/chain/?target=${encodeURIComponent(pal.slug)}#chain-planner`;
 const guideBody = () => {
   const { ordinary, special, genderPair } = guidePairs || {};
@@ -401,21 +404,25 @@ const guideBody = () => {
   const wixen = named("Wixen");
   const isRequestedPair = ordinary?.first === "Lamball" && ordinary.second === "Nitewing";
   const confirmsKelpsea = isRequestedPair && ordinary.child === "Kelpsea";
+  if (productionMode && !confirmsKelpsea) throw new Error("The guide’s Lamball and Nitewing example must produce Kelpsea in both lookups");
   const confirmsVariants = ["Katress Ignis", "Wixen Noct"].every((name) =>
     genderPair?.outcomes.some((row) => row.child === name));
   const outcomeLine = (row) => `${row.first} (${row.firstGender}) + ${row.second} (${row.secondGender}) → ${row.child}`;
   return prosePage(
     guideHeading,
     "This Palworld breeding guide uses an ordinary pair and a special combination to show when parent genders matter in Palworld 1.0.",
-    `<h2>Have both parents? Check what will hatch</h2>
+    `<h2>Which game version does the calculator cover?</h2>
+  ${productionMode ? `<p>It covers <strong>Palworld ${escapeHtml(dataset.manifest.gameVersion)}</strong>. The calculator uses a roster and breeding tables normalized from <a href="/data-sources/">PalCalc v1.22.0</a>. That release number identifies the upstream data source, not a Palworld patch. Results may differ on later game versions.</p>` : fixtureMode ? `<p class="notice">This preview uses synthetic records and does not establish game-version coverage.</p>` : `<p>This preview uses candidate data for Palworld ${escapeHtml(dataset.manifest.gameVersion)}. Its source revision is <code>${escapeHtml(dataset.manifest.sourceRevision)}</code>, not the game version.</p>`}
+
+  <h2>Check Lamball + Nitewing → Kelpsea</h2>
+  ${confirmsKelpsea ? `<p><a href="${ordinary.pairUrl}">Open the Palworld 1.0 breeding calculator with both parents selected</a>. Lamball is Paldeck #${ordinary.firstNo} and Nitewing is #${ordinary.secondNo}. Look for <strong>Kelpsea</strong> under <strong>Expected offspring</strong>. This ordinary pair has no species-specific gender assignment in the table.</p>
+  <p>To check the result from the other direction, <a href="${ordinary.targetUrl}">find parent pairs for Kelpsea</a>. Select <strong>Show all</strong> if needed and look for Lamball and Nitewing together. Their order in the row does not matter.</p>` : `<p class="notice">The active dataset does not confirm the Kelpsea example in this heading. ${fixtureMode ? "This preview contains synthetic records only, not Palworld breeding results." : "Use the recorded result below rather than assuming that this example applies to your game."}</p>
+  ${ordinary ? `<p>${isRequestedPair ? "The active table instead lists" : "A separate ordinary example available in this dataset is"} <strong>${ordinary.first} + ${ordinary.second} → ${ordinary.child}</strong>. <a href="${ordinary.pairUrl}">Check the recorded pair</a> or <a href="${ordinary.targetUrl}">see parents for ${ordinary.child}</a>.</p>` : `<p><a href="/#calculator">Open the two-parent calculator</a> to check a pair available in this build.</p>`}`}
+
+  <h2>Have both parents? Check what will hatch</h2>
   <p>Open the <a href="/#calculator">Palworld Breeding Calculator 1.0</a> and select <strong>Parents → Child</strong>. Enter the English name or Paldeck number of each Pal in your Breeding Farm. Choose the exact variants from the suggestions, then select <strong>Calculate offspring</strong>.</p>
   <p>Read <strong>Expected offspring</strong> below the inputs. The calculator looks up the species in its versioned breeding records. It does not predict the traits of an individual hatchling. If you see two rows instead of one, check which parent is male and which is female.</p>
   <p>Still setting up your farm? <a href="/guide/breeding-basics/">Breeding basics</a> explains the parents, Cake, eggs and incubation.</p>
-
-  <h2>Lamball + Nitewing → Kelpsea</h2>
-  ${confirmsKelpsea ? `<p><a href="${ordinary.pairUrl}">Check Lamball and Nitewing with both parents selected</a>. Lamball is Paldeck #${ordinary.firstNo} and Nitewing is #${ordinary.secondNo}. The recorded offspring for this ordinary pair is <strong>Kelpsea</strong>, with no species-specific gender assignment in the table.</p>
-  <p>To check the result from the other direction, <a href="${ordinary.targetUrl}">find parent pairs for Kelpsea</a>. Expand the list if needed and look for Lamball and Nitewing together. Their order in the row does not matter.</p>` : `<p class="notice">The active dataset does not confirm the Kelpsea example in this heading. ${fixtureMode ? "This preview contains synthetic records only, not Palworld breeding results." : "Use the recorded result below rather than assuming that this example applies to your game."}</p>
-  ${ordinary ? `<p>${isRequestedPair ? "The active table instead lists" : "A separate ordinary example available in this dataset is"} <strong>${ordinary.first} + ${ordinary.second} → ${ordinary.child}</strong>. <a href="${ordinary.pairUrl}">Check the recorded pair</a> or <a href="${ordinary.targetUrl}">see parents for ${ordinary.child}</a>.</p>` : `<p><a href="/#calculator">Open the two-parent calculator</a> to check a pair available in this build.</p>`}`}
 
   <h2>Want Katress Ignis? Work back to the parents</h2>
   ${ignis ? `<p><a href="${homeTargetUrl(ignis)}">Find parents for Katress Ignis</a>. The calculator opens in <strong>Target → Parents</strong> with Katress Ignis selected. Under <strong>Direct parent combinations</strong>, read both names in each row, including any gender labels.</p>` : `<p class="notice">Katress Ignis is not available in this build’s roster. The target lookup cannot verify a parent pair for it here.</p><p><a href="/?mode=target#calculator">Open Target → Parents</a> to search the active roster.</p>`}
