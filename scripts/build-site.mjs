@@ -130,23 +130,31 @@ const targetLookupUrl = (pal) => `/combos/?mode=target&amp;target=${encodeURICom
 const homeTargetUrl = (pal) => `/?mode=target&amp;target=${encodeURIComponent(pal.slug)}#calculator`;
 const chainExampleUrl = "/chain/?example=two-step#chain-planner";
 
-// Publish a reproducible two-generation example only when both lookup modes agree.
+// Resolve both versions of the same Felbat example with the public planner's engine.
 function buildWorkedExample({ pals, combinations }) {
   const byId = new Map(pals.map((pal) => [pal.id, pal]));
   const starters = ["Dinossom Lux", "Wumpo Botan"].map((name) => pals.find((pal) => pal.name === name));
-  if (starters.some((pal) => !pal?.breedable)) return null;
+  const target = pals.find((pal) => pal.name === "Felbat");
+  if (!combinations || !target?.breedable || starters.some((pal) => !pal?.breedable)) return null;
   const ownedIds = starters.map((pal) => pal.id);
   const [a, b] = [...ownedIds].sort();
   const unrestricted = (row) => row.parentAGender === "WILDCARD" && row.parentBGender === "WILDCARD";
-  const first = combinations.find((row) => row.parentAId === a && row.parentBId === b && unrestricted(row));
-  if (!first || ownedIds.includes(first.childId) || !byId.get(first.childId)?.breedable) return null;
-  const second = combinations.find((row) => unrestricted(row)
-    && ((row.parentAId === first.childId && ownedIds.includes(row.parentBId))
-      || (row.parentBId === first.childId && ownedIds.includes(row.parentAId)))
-    && !ownedIds.includes(row.childId) && row.childId !== first.childId && byId.get(row.childId)?.breedable);
-  if (!second) return null;
-  const route = findShortestChain({ ownedIds, targetId: second.childId, constraints: { excludeLegendary: false, excludeUnavailable: false }, pals, combinations });
-  if (!route.ok || route.steps.length !== 2 || route.steps[0].childId !== first.childId) return null;
+  const plan = (ids) => findShortestChain({
+    ownedIds: ids, targetId: target.id, constraints: { excludeLegendary: false, excludeUnavailable: false }, pals, combinations
+  });
+  const route = plan(ownedIds);
+  if (!route.ok || route.steps.length !== 2) return null;
+  const [first, last] = route.steps;
+  const middle = byId.get(first.childId);
+  if (first.parentAId !== a || first.parentBId !== b || middle?.name !== "Nyafia"
+    || !middle.breedable || ownedIds.includes(middle.id) || last.childId !== target.id) return null;
+
+  // Adding only the first hatchling must remove exactly the first pairing.
+  const shorter = plan([...ownedIds, middle.id]);
+  if (!shorter.ok || shorter.steps.length !== 1) return null;
+  const [remaining] = shorter.steps;
+  if (remaining.parentAId !== last.parentAId || remaining.parentBId !== last.parentBId
+    || remaining.childId !== target.id || !unrestricted(remaining)) return null;
   for (const step of route.steps) {
     const [left, right] = [step.parentAId, step.parentBId].sort();
     const matches = combinations.filter((row) => row.parentAId === left && row.parentBId === right);
@@ -155,7 +163,6 @@ function buildWorkedExample({ pals, combinations }) {
       || !pairs.some((row) => row.parentAId === left && row.parentBId === right && unrestricted(row))) return null;
   }
   const name = (id) => escapeHtml(byId.get(id).name);
-  const last = route.steps[1];
   const partnerId = last.parentAId === first.childId ? last.parentBId : last.parentAId;
   if (![last.parentAId, last.parentBId].includes(first.childId) || !ownedIds.includes(partnerId)) return null;
   return {
@@ -169,7 +176,7 @@ function buildWorkedExample({ pals, combinations }) {
   };
 }
 const example = fixtureMode ? null : buildWorkedExample(dataset);
-if (productionMode && !example) throw new Error("The published breeding example does not match the production pair and chain engines");
+if (productionMode && !example) throw new Error("The Felbat example requires matching two-step and one-step routes without and with Nyafia in the production pair and chain engines");
 const pairExample = example ? `${example.parentA} + ${example.parentB} produces ${example.child}` : "Choose two breedable Pals to see their offspring";
 
 const palDatalist = `<datalist id="pal-options">${dataset.pals.map((pal) => `<option value="${escapeHtml(pal.paldexNo)} · ${escapeHtml(pal.name)}"></option>`).join("")}</datalist>`;
@@ -306,11 +313,27 @@ const chainBody = () => `<section class="tool-heading shell"><h1>Palworld Breedi
   <p>Use a chain when you cannot make your target with a single pair you own. If you just want to check one egg, use the <a href="/#calculator">two-parent breeding calculator</a>.</p>
   <ol class="breeding-steps"><li>Enter your <strong>Target Pal</strong> by English name or Paldeck number.</li><li>Search for each starting Pal and select <strong>Add to my Palbox</strong>, or check the Pals you own in the browse list.</li><li>Choose any exclusions and select <strong>Build my shortest chain</strong>.</li><li>Read the rows in order. Each row gives two parents and their offspring. Keep the offspring you need for later rows.</li></ol>
   <p>The <a href="/how-to-use/">calculator walkthrough</a> explains how to switch between a direct pair, a target search and a chain.</p>
-  ${example ? `<h2>Worked route: how to breed ${example.target} in two steps</h2>
-  <div class="short-answer"><strong>Try the route without editing your Palbox</strong><p><a href="${chainExampleUrl}">Run the two-step ${example.target} example</a>. It calculates with only ${example.parentA} and ${example.parentB}, with both exclusions off. The example neither reads nor changes your saved Palbox.</p></div>
-  <ol class="breeding-steps"><li>Breed <strong>${example.parentA} + ${example.parentB}</strong> to get <strong>${example.child}</strong>.</li><li>Use that ${example.child} with <strong>${example.partner}</strong> to get <strong>${example.target}</strong>.</li></ol>
-  <p>New to breeding? <a href="/guide/breeding-basics/#first-egg">See how to hatch ${example.child} from the first egg and use it as a parent in step 2</a>.</p>
-  <p>If you can’t make that first pair in your save, <a href="${example.targetUrl}">compare other pairs for ${example.child}</a> or set it as a temporary target in your own planner. After obtaining it, add it to your Palbox and rerun the original target. Use <strong>Return to my Palbox</strong> to leave the example and plan with your own saved Pals.</p>` : `<p>For an introduction to the Breeding Farm, eggs and Cake, read <a href="/guide/breeding-basics/">breeding basics</a>.</p>`}
+  <section>
+  <h2>How to breed Felbat in two steps</h2>
+  ${example ? `<p>Start with just <strong>${example.parentA}</strong> and <strong>${example.parentB}</strong>. In this Palworld breeding chain, the first egg gives you the missing parent for the second. You’ll use ${example.partner} in both pairings.</p>
+  <ol class="breeding-steps">
+    <li><strong>${example.parentA} + ${example.parentB} → ${example.child}</strong>. Hatch the first egg and keep ${example.child} as a parent for step 2.</li>
+    <li><strong>${example.child} + ${example.partner} → ${example.target}</strong>. Pair the newly hatched ${example.child} with your original ${example.partner}. The second egg gives you ${example.target}.</li>
+  </ol>
+  <p>New to breeding? <a href="/guide/breeding-basics/#first-egg">See how to hatch ${example.child} from the first egg and use it as a parent in step 2</a>.</p>` : `<p class="notice">This preview does not contain a validated Felbat route with and without Nyafia. No example pairings are shown.</p><p>For an introduction to the Breeding Farm, eggs and Cake, read <a href="/guide/breeding-basics/">breeding basics</a>.</p>`}
+  </section>
+  <section>
+  <h2>Try the route without Nyafia</h2>
+  ${example ? `<div class="short-answer"><strong>Try the route without editing your Palbox</strong><p><a href="${chainExampleUrl}">Run the two-step ${example.target} example</a>. It uses only ${example.parentA} and ${example.parentB}, with both exclusions off. The example neither reads nor changes your saved Palbox.</p></div>
+  <p>To reproduce the result yourself, set <strong>Target Pal</strong> to <strong>${example.target}</strong> in the <a href="#chain-planner">Palworld breeding chain calculator</a>. Under <strong>Owned Pals</strong>, select only <strong>${example.parentA}</strong> and <strong>${example.parentB}</strong>. Leave both exclusions off and select <strong>Build my shortest chain</strong>.</p>
+  <p>The result has <strong>2 breeding steps</strong>. Look for ${example.child} after the first arrow and as a parent in the second row. If you can’t make that first pair in your save, <a href="${example.targetUrl}">compare other pairs for ${example.child}</a> or set it as a temporary target in your own planner.</p>` : `<p>The temporary example needs the full breeding records. You can still use the <a href="#chain-planner">Palworld breeding chain calculator</a> with the Pals available in this preview.</p>`}
+  </section>
+  <section>
+  <h2>What changes if you already have Nyafia?</h2>
+  ${example ? `<p>If you opened the temporary example, choose <strong>Return to my Palbox</strong> to use your own selection. Keep <strong>${example.target}</strong> as the target and both exclusions off. Add <strong>${example.child}</strong> to the same starting collection with <strong>Add to my Palbox</strong>.</p>
+  <p>With only <strong>${example.parentA}, ${example.parentB} and ${example.child}</strong> selected, choose <strong>Build my shortest chain</strong> again. The result drops to <strong>1 breeding step</strong>.</p>
+  <p>Skip <strong>${example.parentA} + ${example.parentB} → ${example.child}</strong> because you already have that offspring. The only remaining pairing is <strong>${example.child} + ${example.partner} → ${example.target}</strong>.</p>` : `<p>The shorter route is unavailable in this preview. Both calculations must agree on the final pairing before it can be shown here.</p>`}
+  </section>
   <h2>What the route does and does not cover</h2>
   <p>The planner searches by generation. It stops when the target first becomes reachable, keeping a path with fewer distinct steps when it finds alternatives for the same child in that generation. This does not guarantee the fewest eggs, least Cake or fastest route in your save.</p>
   <p>The search uses species, not individual Pals, and skips combinations with a specific parent-gender requirement. Check the <a href="/combos/">direct parent pairs</a> for gender notes. The planner does not model traits, available copies or the genders in your Palbox.</p>
