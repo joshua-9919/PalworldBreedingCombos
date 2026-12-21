@@ -85,7 +85,7 @@
 .hidden { display: none !important; }
 .footer-grid nav a:hover { color: var(--egg-400); }
 
-/* Only the home calculator and Palbox planner use the input-first layout. */
+/* Shared input-first layout for the calculator, combo lookup and Palbox planner. */
 .tool-heading { padding-block: 26px 18px; }
 .tool-heading h1 { margin: 0; font-size: clamp(32px, 4.4vw, 56px); line-height: 1.08; overflow-wrap: anywhere; }
 .tool-heading .lede { margin: 8px 0 0; color: var(--text-muted); font-size: 16px; line-height: 1.4; }
