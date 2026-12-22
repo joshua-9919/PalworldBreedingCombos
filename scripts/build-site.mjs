@@ -320,7 +320,8 @@ const chainBody = () => `<section class="tool-heading shell"><h1>Palworld Breedi
     <li><strong>${example.parentA} + ${example.parentB} → ${example.child}</strong>. Hatch the first egg and keep ${example.child} as a parent for step 2.</li>
     <li><strong>${example.child} + ${example.partner} → ${example.target}</strong>. Pair the newly hatched ${example.child} with your original ${example.partner}. The second egg gives you ${example.target}.</li>
   </ol>
-  <p>New to breeding? <a href="/guide/breeding-basics/#first-egg">See how to hatch ${example.child} from the first egg and use it as a parent in step 2</a>.</p>` : `<p class="notice">This preview does not contain a validated Felbat route with and without Nyafia. No example pairings are shown.</p><p>For an introduction to the Breeding Farm, eggs and Cake, read <a href="/guide/breeding-basics/">breeding basics</a>.</p>`}
+  <p>New to breeding? See how to hatch ${example.child} from the first egg and use it as a parent in step 2.</p>` : `<p class="notice">This preview does not contain a validated Felbat route with and without Nyafia. No example pairings are shown.</p><p>For an introduction to the Breeding Farm, eggs and Cake, read breeding basics.</p>`}
+  <p>Find out <a href="/guide/breeding-basics/">what to check if your newly hatched pal can’t breed with the next parent</a>.</p>
   </section>
   <section>
   <h2>Try the route without Nyafia</h2>
