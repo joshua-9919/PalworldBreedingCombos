@@ -149,6 +149,9 @@
 }
 
 /* Keep the first control in view on short phones, including preview builds. */
+@media (max-width: 380px) and (max-height: 600px) {
+  [data-dataset-url] .fixture-banner { padding: 4px 8px; line-height: 1.25; }
+}
 @media (max-width: 380px) {
   [data-dataset-url] .site-header { padding-top: 8px; gap: 2px; }
   [data-dataset-url] .site-header .brand { min-width: 0; font-size: 16px; white-space: normal; }
