@@ -312,7 +312,7 @@ const chainBody = () => `<section class="tool-heading shell"><h1>Palworld Breedi
   <p>Choose a target Pal and add the species you already own. The chain calculator searches for a route from your Palbox and shows which offspring you need to hatch before breeding the next pair.</p>
   <p>Use a chain when you cannot make your target with a single pair you own. If you just want to check one egg, use the <a href="/#calculator">two-parent breeding calculator</a>.</p>
   <ol class="breeding-steps"><li>Enter your <strong>Target Pal</strong> by English name or Paldeck number.</li><li>Search for each starting Pal and select <strong>Add to my Palbox</strong>, or check the Pals you own in the browse list.</li><li>Choose any exclusions and select <strong>Build my shortest chain</strong>.</li><li>Read the rows in order. Each row gives two parents and their offspring. Keep the offspring you need for later rows.</li></ol>
-  <p>The <a href="/how-to-use/">calculator walkthrough</a> explains how to switch between a direct pair, a target search and a chain.</p>
+  <p>The ${example ? "calculator walkthrough" : '<a href="/how-to-use/">calculator walkthrough</a>'} explains how to switch between a direct pair, a target search and a chain.</p>
   <section>
   <h2>How to breed Felbat in two steps</h2>
   ${example ? `<p>Start with just <strong>${example.parentA}</strong> and <strong>${example.parentB}</strong>. In this Palworld breeding chain, the first egg gives you the missing parent for the second. You’ll use ${example.partner} in both pairings.</p>
@@ -333,7 +333,7 @@ const chainBody = () => `<section class="tool-heading shell"><h1>Palworld Breedi
   <h2>What changes if you already have Nyafia?</h2>
   ${example ? `<p>If you opened the temporary example, choose <strong>Return to my Palbox</strong> to use your own selection. Keep <strong>${example.target}</strong> as the target and both exclusions off. Add <strong>${example.child}</strong> to the same starting collection with <strong>Add to my Palbox</strong>.</p>
   <p>With only <strong>${example.parentA}, ${example.parentB} and ${example.child}</strong> selected, choose <strong>Build my shortest chain</strong> again. The result drops to <strong>1 breeding step</strong>.</p>
-  <p>Skip <strong>${example.parentA} + ${example.parentB} → ${example.child}</strong> because you already have that offspring. The only remaining pairing is <strong>${example.child} + ${example.partner} → ${example.target}</strong>.</p>` : `<p>The shorter route is unavailable in this preview. Both calculations must agree on the final pairing before it can be shown here.</p>`}
+  <p>Skip <strong>${example.parentA} + ${example.parentB} → ${example.child}</strong> because you already have that offspring. The only remaining pairing is <strong>${example.child} + ${example.partner} → ${example.target}</strong>. See how to <a href="/how-to-use/">check felbat’s parents in the full list</a>.</p>` : `<p>The shorter route is unavailable in this preview. Both calculations must agree on the final pairing before it can be shown here.</p>`}
   </section>
   <h2>What the route does and does not cover</h2>
   <p>The planner searches by generation. It stops when the target first becomes reachable, keeping a path with fewer distinct steps when it finds alternatives for the same child in that generation. This does not guarantee the fewest eggs, least Cake or fastest route in your save.</p>
