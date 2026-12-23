@@ -480,8 +480,10 @@ const guideBody = () => {
 const palcalcHeading = "PalCalc or a browser breeding calculator?";
 const palcalcBody = prosePage(
   palcalcHeading,
-  "Compare the upstream PalCalc desktop app with this browser planner. Start from a save in PalCalc, or enter the Pals you own here without uploading a save.",
-  `<h2>Looking for PalCalc?</h2>
+  "Use the browser tools to plan from Pals you select without uploading a save, or use the PalCalc desktop app to start from a compatible save.",
+  `<p>Open the <a href="/chain/#chain-planner">Chain Planner</a> when you know which Pal you want but are missing a parent. If you already have both parents for your next egg, go straight to <a href="/#calculator">Parents → Child on the homepage</a> to see what will hatch.</p>
+
+  <h2>Looking for PalCalc?</h2>
   <p>If you searched for “pal calc” to find the desktop app, start with <a href="https://github.com/tylercamp/palcalc">tylercamp/palcalc on GitHub</a>. The upstream repository has the documentation, source code, releases and setup instructions. If you want to plan from a short list of Pals you already own without installing an app, use this site’s browser planner instead.</p>
 
   <h2>What you need for each route</h2>
@@ -496,10 +498,23 @@ const palcalcBody = prosePage(
   <p><strong>In the browser:</strong> Set ${example.target} as the target, add only ${example.parentA} and ${example.parentB}, and leave both exclusions off. You can also <a href="${chainExampleUrl}">run the two-step example</a> without changing your saved Palbox.</p>
   <ol class="breeding-steps"><li><strong>${example.parentA} + ${example.parentB} → ${example.child}</strong>. Hatch and keep ${example.child} as a parent for step 2.</li><li><strong>${example.child} + ${example.partner} → ${example.target}</strong>.</li></ol>` : `<p>For the same target, select a compatible save in PalCalc or manually add your starting Pals in the browser planner. This preview does not publish a verified two-step route.</p>`}
 
+  <h3>Already have Nyafia? Skip the first pairing</h3>
+  ${example ? `<p>Keep <strong>${example.target}</strong> as the target in both runs and leave both exclusions off. Change only whether ${example.child} is available at the start:</p>
+  <ul>
+    <li><strong>Without a usable ${example.child}:</strong> Select only <strong>${example.parentA}</strong> and <strong>${example.parentB}</strong>. The planner shows <strong>2 breeding steps</strong>. The first egg gives you ${example.child}, not ${example.target}.</li>
+    <li><strong>With a usable ${example.child}:</strong> Select only <strong>${example.parentA}</strong>, <strong>${example.parentB}</strong> and <strong>${example.child}</strong>. The planner shows <strong>1 breeding step</strong>. Skip the ${example.parentA} and ${example.parentB} pairing and use ${example.child} with ${example.partner}.</li>
+  </ul>
+  <p>To make the comparison manually after trying the preset, select <strong>Return to my Palbox</strong>. Enter ${example.target} in <strong>Target Pal</strong>. In <strong>Owned Pals</strong>, search for each starter, choose the exact suggestion and select <strong>Add to my Palbox</strong>. If you already have a saved list you want to keep, use a separate browser profile for this experiment: removing a selected Pal also removes it from that browser’s saved list.</p>
+  <p>Build the route with the first list, then add ${example.child} and build it again. Don’t select ${example.child} merely because you plan to hatch it: the planner treats every selected species as already available. Don’t add ${example.target} to the list either, or the planner will report that it’s already in your Palbox instead of showing a route.</p>` : `<p>The comparison is unavailable in this build. To try the same planning method with a supported target, run the planner with the Pals you can actually breed, then add a missing intermediate only once you have a usable one. Keep the target and exclusions the same so you can see whether adding that Pal removes an earlier pairing.</p>`}
+
   <h2>Check the first pair in your browser</h2>
   <p>Open the <a href="/">browser breeding calculator</a> to check an egg from two parent species without installing an app. If a pair has different outcomes by gender, compare the listed alternatives.</p>
   ${example ? `<ol class="breeding-steps"><li><a href="${example.pairUrl}">Open the first pair with both parents selected</a>, or select <strong>${example.parentA}</strong> for Parent 1 and <strong>${example.parentB}</strong> for Parent 2.</li><li>Select <strong>Calculate offspring</strong>. The expected child in this dataset is <strong>${example.child}</strong>. Note the game version and source revision below the result.</li><li>Open <a href="${example.targetUrl}">${example.child} as the target</a>. Expand the combinations if needed and find the same two parents. This checks the same relationship from the opposite direction.</li></ol>` : ""}
   <p>If you know the offspring you want but not the parents, use <a href="/combos/">All Combos</a> to compare direct parent pairs. Its one-parent search also lists possible partners and children.</p>
+
+  <h3>Check the remaining pair</h3>
+  ${example ? `<p><a href="${example.finalPairUrl}">Open the remaining pair on the homepage</a>, or select <strong>${example.child}</strong> as Parent 1 and <strong>${example.partner}</strong> as Parent 2. If you’re reusing the first lookup, replace its inputs with these two names: ${example.partner} stays in the recipe, but ${example.parentA === example.partner ? example.parentB : example.parentA} does not. Select <strong>Calculate offspring</strong> and look for <strong>${example.target}</strong> under <strong>Expected offspring</strong>. That’s the name after the arrow in the final row of both plans.</p>` : `<p>Read the two names before the arrow in your last planner row, then enter them in <a href="/#calculator">Parents → Child</a>. Compare the name under <strong>Expected offspring</strong> with the name after the arrow. This build cannot demonstrate that check for the Felbat example.</p>`}
+  <p>A species match doesn’t tell you whether your individual Pals can breed. Check that you have a male and a female and that they meet any gender requirements shown in the direct lookup. Reversing the order of the fields won’t fix two Pals of the same sex. The result names the offspring species, not its passive skills or the number of eggs you might need to get a hatchling you want to keep.</p>
 
   <h2>Why game and project versions differ</h2>
   <p>Palworld Breeding Combos is an independent, unofficial fan tool, not the PalCalc project or a web edition of its application. This site uses its own browser lookups over a versioned dataset normalized from PalCalc’s roster and breeding tables.</p>
