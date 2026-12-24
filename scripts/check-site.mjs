@@ -386,8 +386,9 @@ if (chain) {
 }
 
 if (breedingGuide) {
-  requireTopics("/guide/ title", breedingGuide.title, [/Palworld Breeding Calculator 1\.0/i]);
-  for (const field of ["description", "lead", "faq"]) {
+  if (breedingGuide.title !== "Palworld 1.0 Breeding Calculator Guide: When Gender Matters") errors.push("/guide/: unexpected title");
+  if (breedingGuide.description !== "See why Katress and Wixen can hatch either Katress Ignis or Wixen Noct. Match the parents’ genders, then check the pair in the calculator.") errors.push("/guide/: unexpected meta description");
+  for (const field of ["lead", "faq"]) {
     requireTopics(`/guide/ ${field}`, breedingGuide[field], [/(?:Palworld |Calculator )1\.0/i, /ordinary/i, /special/i, /gender/i]);
   }
 }
