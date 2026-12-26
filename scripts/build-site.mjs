@@ -225,25 +225,51 @@ const homeWorkbench = `<section class="tool-heading shell"><h1>Palworld Breeding
     ${parentsForm}${homeTargetTemplate}${palDatalist}
   </section>`;
 
-// Select a first hatch from the same reverse list and canonical lookup used by the calculator.
-function homeAnubisSection() {
-  if (!productionMode) return "";
-  const { pals, combinations } = dataset;
-  const target = pals.find((pal) => pal.name === "Anubis");
-  if (!target?.breedable || !combinations) throw new Error("The homepage Anubis example requires the production breeding table and a breedable Anubis");
+const anubisPath = "/breeding/anubis/";
+const anubisHeading = "How to Breed Anubis in Palworld 1.0";
+
+// Reserve the first eligible reverse result for the existing homepage example.
+// The separate editorial guide must have three other verified, unambiguous pairs.
+function selectAnubisPairs({ manifest, pals, combinations }) {
+  const target = pals.find((pal) => pal.name === "Anubis" && pal.slug === "anubis");
+  if (!target?.breedable || !combinations || manifest.environment !== "launch"
+    || manifest.verificationStatus !== "verified" || !/^1\.0\b/.test(manifest.gameVersion)
+    || manifest.datasetVersion !== "palcalc-v28-v1.22.0-owner-approved-20261004") {
+    throw new Error("The Anubis guide requires the approved Palworld 1.0 launch dataset and a breedable Anubis");
+  }
   const reverse = buildParentPairs({ targetId: target.id, pals, combinations });
-  const pair = reverse.find(({ parentA, parentB, parentAGender, parentBGender }) => {
+  const seen = new Set();
+  const eligible = reverse.filter(({ parentA, parentB, parentAGender, parentBGender }) => {
     if (parentAGender !== "WILDCARD" || parentBGender !== "WILDCARD"
       || !parentA?.breedable || !parentB?.breedable || parentA.id === parentB.id
       || parentA.id === target.id || parentB.id === target.id
       || parentA.availability === "unavailable" || parentB.availability === "unavailable") return false;
     const [a, b] = [parentA.id, parentB.id].sort();
+    const key = `${a}:${b}`;
+    if (seen.has(key)) return false;
+    // Match findChild's canonical ID order, including its ambiguous-result boundary.
     const matches = combinations.filter((row) => row.parentAId === a && row.parentBId === b);
-    return matches.length === 1 && matches[0].childId === target.id
-      && matches[0].parentAGender === "WILDCARD" && matches[0].parentBGender === "WILDCARD";
+    if (matches.length !== 1 || matches[0].childId !== target.id || matches[0].verificationStatus !== "verified"
+      || matches[0].parentAGender !== "WILDCARD" || matches[0].parentBGender !== "WILDCARD") return false;
+    seen.add(key);
+    return true;
   });
-  if (!pair) throw new Error("No non-circular Anubis pair agrees in the production target and two-parent lookups");
-  const { parentA, parentB } = pair;
+  const [home, ...alternatives] = eligible;
+  if (!home || alternatives.length < 3) throw new Error("Anubis requires a homepage pair and three distinct verified alternatives");
+  // Include a named variant when available, without inferring its pairing from the base form.
+  const variantIndex = alternatives.findIndex(({ parentA, parentB }) =>
+    [parentA, parentB].some((pal) => pal.paldexNo.endsWith("B")));
+  if (variantIndex >= 3) alternatives[2] = alternatives[variantIndex];
+  const recipes = alternatives.slice(0, 3).map(({ parentA, parentB }) =>
+    [parentA, parentB].sort((a, b) => a.name.localeCompare(b.name, "en")))
+    .sort(([a], [b]) => a.name.localeCompare(b.name, "en"));
+  return { target, home, recipes };
+}
+const anubis = productionMode ? selectAnubisPairs(dataset) : null;
+
+function homeAnubisSection() {
+  if (!anubis) return "";
+  const { target, home: { parentA, parentB } } = anubis;
   const parents = `${escapeHtml(parentA.name)} + ${escapeHtml(parentB.name)}`;
   return `<section class="content-page" aria-labelledby="first-anubis-title"><div class="shell prose">
     <h2 id="first-anubis-title">Can you breed your first Anubis without owning one?</h2>
@@ -258,6 +284,7 @@ function homeAnubisSection() {
       <li><a href="${parentsUrl(parentA, parentB)}">Check the offspring of ${parents}</a></li>
     </ol></nav>
     <p>Both links fill in the calculator for you. Change the target to look up another Pal, or replace either parent and calculate again to see what would hatch.</p>
+    <p>Missing one of these parents? <a href="${anubisPath}">Compare three other Anubis breeding pairs</a> by the Pals and variants you already own.</p>
   </div></section>`;
 }
 
@@ -327,6 +354,7 @@ const combosBody = `<section class="tool-heading shell"><p class="breadcrumb"><a
   <section>
   <h2>Which pair can you use?</h2>
   <p>Compare both names in each target result with your Palbox. Choose a row where you own both parents, including the exact variants, and can meet any listed gender requirements. ${nyafia ? `If you own Dinossom Lux but not ${nyafia.partner}, check Nyafia’s other pairs before looking for a new Pal.` : `If you only own one parent in a row, check the other pairs for that target.`}</p>
+  ${anubis ? `<p>Trying to hatch your first Anubis? <a href="${anubisPath}">Match an Anubis recipe to your Palbox</a> and check the exact parent variants before using Cake.</p>` : ""}
   <h3>How parent pairs are ordered</h3>
   <p>The order is a reading aid, not a ranking of which pair is easiest for your save. Check the game and dataset versions shown with the result before spending Cake.</p>
   ${example && (example.child !== "Nyafia" || example.parentB !== nyafia?.partner) ? `<h3>Read one real dataset result</h3><p>${pairExample}. Search for ${example.child} as the target, expand the list if needed, and look for those parents.</p>` : ""}
@@ -378,6 +406,41 @@ const chainBody = () => `<section class="tool-heading shell"><h1>Palworld Breedi
   </div></section><section class="faq paper-section"><div class="shell narrow"><p class="section-kicker dark">Chain planner FAQ</p><h2>How does the chain search work?</h2>${faqDetails(chainFaq)}</div></section>`;
 
 const prosePage = (heading, lead, sections) => `<section class="page-hero shell"><p class="breadcrumb"><a href="/">Calculator</a> / ${escapeHtml(heading)}</p><h1>${escapeHtml(heading)}</h1><p class="lede">${escapeHtml(lead)}</p></section><section class="content-page"><article class="shell prose">${sections}</article></section>`;
+
+function anubisBody({ target, recipes }) {
+  const m = dataset.manifest;
+  const [first, partner] = recipes[0];
+  const variant = recipes.flat().find((pal) => pal.paldexNo.endsWith("B"));
+  const base = variant && dataset.pals.find((pal) => pal.paldexNo === variant.paldexNo.slice(0, -1));
+  const rows = recipes.map(([a, b]) => {
+    const names = `${escapeHtml(a.name)} + ${escapeHtml(b.name)}`;
+    return `<li class="anubis-recipe">
+      <div><h3>${names} → Anubis</h3>
+      <p>Paldeck #${escapeHtml(a.paldexNo)} + #${escapeHtml(b.paldexNo)} · One male, one female</p></div>
+      <a class="button primary anubis-check" data-anubis-forward href="${parentsUrl(a, b)}" aria-label="Check this pair: ${names}">Check this pair →</a>
+    </li>`;
+  }).join("");
+  return prosePage(anubisHeading,
+    `If you have ${first.name}, pair it with ${partner.name} to hatch Anubis. No Anubis parent is needed. Check the other two recipes if your Palbox has a different starting pair.`,
+    `<div class="anubis-guide">
+    <h2>Which parent do you already have?</h2>
+    <p>Find a Pal you own on either side of the plus sign. The other name on that line is the partner you need. Each pair below produces <strong>Anubis (Paldeck #${escapeHtml(target.paldexNo)})</strong> in the 1.0 breeding table.</p>
+    <ol class="anubis-recipes">${rows}</ol>
+    <p class="anubis-variant"><strong>Match the exact variant.</strong> Read the two Paldeck numbers in the same order as the names. ${variant ? `Choose <strong>${escapeHtml(variant.name)} (#${escapeHtml(variant.paldexNo)})</strong> where it appears${base ? `, not ${escapeHtml(base.name)} (#${escapeHtml(base.paldexNo)})` : ""}.` : "Use the full names shown above, without adding a variant suffix."} A different form is a separate calculator selection. Check the new pair rather than assuming it also produces Anubis.</p>
+    <h2>Can either parent be male?</h2>
+    <p>Yes, for these three recipes. Each needs <strong>one male and one female</strong>, but neither species has a fixed gender assignment. For example, a male ${escapeHtml(first.name)} can pair with a female ${escapeHtml(partner.name)}, or the genders can be reversed. If both are the same sex, replace one individual with an opposite-sex copy of the same form. Swapping the calculator fields won’t help.</p>
+    <p>Assign both Pals to the same Breeding Farm, put Cake in its box and incubate the egg. The lookup predicts the offspring species, not passive skills or the hatchling’s sex. See <a href="/guide/breeding-basics/">breeding basics for your first egg</a> if you’re setting up the farm.</p>
+    <h2>Check your recipe in both directions</h2>
+    <p>Choose <strong>Check this pair</strong> above to open the <a href="/#calculator">Palworld 1.0 breeding calculator</a> with both parents selected. Look for <strong>Anubis</strong> under <strong>Expected offspring</strong>. Use <strong>Copy share link</strong> to reopen the same selection later.</p>
+    <p><a class="button primary anubis-check" data-anubis-reverse href="${homeTargetUrl(target)}">Find parent pairs for Anubis →</a></p>
+    <p>The reverse lookup opens <strong>Target → Parents</strong> with Anubis selected. Choose <strong>Show all</strong> if needed and look for both names together, in either order. If none of the three recipes fits your Palbox, compare the other rows that don’t already require Anubis. The <a href="/how-to-use/">calculator walkthrough</a> explains how to check a missing parent.</p>
+    <h2>Which version do these recipes use?</h2>
+    <p>These pairs come from the same Palworld ${escapeHtml(m.gameVersion)} records as the calculator, normalized from the <a href="https://github.com/tylercamp/palcalc/blob/v1.22.0/PalCalc.Model/breeding.json">PalCalc v1.22.0 breeding table</a>. That tag identifies the data source, not a game patch. A later game version may differ. The table checks do not mean every pairing was tested in-game.</p>
+    <ul><li>Dataset: <code>${escapeHtml(m.datasetVersion)}</code></li><li>Generated: ${escapeHtml(new Date(m.generatedAt).toISOString().slice(0, 10))} · Verification: ${escapeHtml(m.verificationStatus)}</li></ul>
+    <details><summary>Source revision and checksums</summary><p><code>${escapeHtml(m.sourceRevision)}</code></p></details>
+    <p>Review the <a href="/data-sources/">data sources, version history and known gaps</a> before relying on a different patch.</p>
+    </div>`);
+}
 
 // Publish guide examples only when the direct table and reverse lookup agree.
 function buildGuidePairs({ pals, combinations, specialCombinations }) {
@@ -730,6 +793,21 @@ const pages = [
   ["/terms/", document({ path:"/terms/", title:"Terms of Use – Palworld Breeding Combos", description:"Terms for using Palworld Breeding Combos.", body:prosePage("Terms of Use","Effective July 18, 2026. Palworld Breeding Combos is an individually operated project based in Indonesia.",`<h2>Operator</h2><p>This site is operated under the public name <strong>Palworld Breeding Combos</strong> as an individual-operated project based in Indonesia. Contact the operator at <a href="mailto:contact@palworldbreedingcombos.com">contact@palworldbreedingcombos.com</a>.</p><h2>Permitted use</h2><p>You may use the site for personal informational and gameplay-planning purposes without attempting to disrupt or misuse the service.</p><h2>Data and service changes</h2><p>Game data, calculator behavior and availability may change as versions and source evidence change.</p><h2>No warranty</h2><p>Results are provided for informational use. Check the displayed dataset version and verification status before relying on them.</p><h2>Governing law</h2><p>These terms are governed by the laws of the Republic of Indonesia, without limiting any mandatory consumer protections that apply. Disputes are subject to the courts of competent jurisdiction in Indonesia.</p>`) })],
   ["/disclaimer/", document({ path:"/disclaimer/", title:"Disclaimer – Palworld Breeding Combos", description:"Unofficial fan-tool and accuracy disclaimer.", body:prosePage("Unofficial Fan Tool Disclaimer","This is an independent, unofficial fan-made tool.",`<h2>No affiliation</h2><p>This site is not affiliated with, endorsed by, or sponsored by Pocketpair. Palworld and related names belong to their respective owners.</p><h2>Accuracy boundary</h2><p>Results are tied to the game version, dataset revision and verification status displayed by the site. No result is guaranteed.</p><h2>Assets and sources</h2><p>The MVP uses original interface graphics and requires source/rights evidence for production datasets and any future media assets.</p><h2>Fan-content boundary</h2><p>Pocketpair's <a href="https://www.pocketpair.jp/en/guidelines-derivativework-en/">Guidelines for Derivative Works</a> prohibit highly commercial or profit-oriented use and content that could be mistaken for official products. This MVP therefore launches without ads, payment, affiliate monetization or official game artwork; any monetization or asset expansion requires a new review.</p>`) })]
 ];
+
+// This is a reviewed, single-topic editorial page, not bulk roster-page generation.
+// Never publish fixture or partially verified candidate pairings as guide content.
+if (anubis) {
+  const list = { "@type":"ItemList", "name":"Anubis parent combinations",
+    "itemListElement":anubis.recipes.map(([a, b], index) => ({
+      "@type":"ListItem", "position":index + 1, "name":`${a.name} + ${b.name} → Anubis`
+    })) };
+  pages.push([anubisPath, document({
+    path: anubisPath, active: "guide", title: `${anubisHeading} – 3 Parent Combos`,
+    description: "Compare three Anubis breeding recipes in Palworld 1.0. Match the Pals you own, check exact variants and genders, and open each pair in the calculator.",
+    body: anubisBody(anubis),
+    schema: graph(article(anubisHeading, anubisPath), breadcrumbs(anubisPath, "Anubis Breeding Guide"), list)
+  })]);
+}
 
 for (const [path, html] of pages) {
   const file = path === "/" ? join(out, "index.html") : join(out, path.slice(1), "index.html");

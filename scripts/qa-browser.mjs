@@ -64,6 +64,7 @@ await call("Page.enable");
 await call("Runtime.enable");
 await call("Network.enable");
 await call("DOMStorage.enable");
+const anubisPath = "/breeding/anubis/";
 const viewports = [
   { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false },
   { width: 390, height: 844, deviceScaleFactor: 1, mobile: true }
@@ -97,6 +98,98 @@ async function checkSurface(width, route, selectors) {
   check(surface.production === production, `${label}: inconsistent build mode`);
 }
 
+let firstAnubisLink;
+async function checkAnubisGuide(width) {
+  const label = `${width}px Anubis`;
+  await navigate(anubisPath);
+  await checkSurface(width, anubisPath, [".anubis-recipes", ".anubis-variant", "[data-anubis-forward]", "[data-anubis-reverse]"]);
+  const page = await evaluate(`(() => {
+    const controls = [...document.querySelectorAll('.anubis-guide .anubis-check')];
+    const fits = node => {
+      const rect = node.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0 && rect.left >= -1 && rect.right <= innerWidth + 1 && node.scrollWidth <= node.clientWidth + 1;
+    };
+    return {
+      canonical: document.querySelector('link[rel=canonical]')?.href,
+      robots: document.querySelector('meta[name=robots]')?.content,
+      interactive: !!document.documentElement.dataset.datasetUrl,
+      pairs: [...document.querySelectorAll('[data-anubis-forward]')].map(a => a.getAttribute('href')),
+      reverse: document.querySelector('[data-anubis-reverse]')?.getAttribute('href'),
+      usable: controls.length === 4 && controls.every(node => fits(node) && node.getBoundingClientRect().height >= 44)
+        && [...document.querySelectorAll('.anubis-recipe, .anubis-recipe h3, .anubis-recipe p, .anubis-variant')].every(fits)
+    };
+  })()`);
+  check(page.canonical === 'https://palworldbreedingcombos.com/breeding/anubis/' && page.robots === 'index,follow' && !page.interactive,
+    `${label}: static guide metadata`);
+  check(page.usable, `${label}: clipped comparison or undersized lookup control`);
+  check(page.pairs.length === 3 && !!page.reverse, `${label}: guide lookup links`);
+  if (page.pairs.length !== 3 || !page.reverse) return;
+  firstAnubisLink ??= page.pairs[0];
+  check(firstAnubisLink === page.pairs[0], `${label}: same recipe across viewports`);
+  const bySlug = new Map(dataset.pals.map((pal) => [pal.slug, pal]));
+  const recipes = page.pairs.map((href) => {
+    const params = new URL(href, siteOrigin).searchParams;
+    return [bySlug.get(params.get('parentA')), bySlug.get(params.get('parentB'))];
+  });
+  if (recipes.some((pair) => pair.some((pal) => !pal))) {
+    check(false, `${label}: unknown parent slug in guide`);
+    return;
+  }
+  const checkRecipe = async (pair, stage) => {
+    const result = await evaluate(`({
+      parents: ['parentA', 'parentB'].map(id => document.getElementById(id)?.value),
+      child: document.querySelector('[data-result] .result-title')?.textContent,
+      version: document.querySelector('[data-result] .result-meta')?.textContent
+    })`);
+    check(result.child === 'Anubis' && pair.every((pal, index) => result.parents[index] === `${pal.paldexNo} · ${pal.name}`)
+      && result.version?.includes(dataset.manifest.datasetVersion), `${label}: ${stage} must restore exact variants and Anubis`);
+    await checkSurface(width, '/', ['#parentA', '#parentB', '[data-result] .result-title', '[data-share-result]']);
+  };
+  let shared;
+  for (const [index, href] of page.pairs.entries()) {
+    await navigate(href);
+    await checkRecipe(recipes[index], `recipe ${index + 1}`);
+    if (index !== 0) continue;
+    // Exercise the real copy handler and clipboard, not a reconstructed query string.
+    await call('Page.bringToFront');
+    await call('Browser.grantPermissions', { origin: new URL(siteOrigin).origin, permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'] });
+    try {
+      const copied = await evaluate(`(async () => {
+        const button = document.querySelector('[data-result] [data-share-result]');
+        if (!button || !navigator.clipboard) return null;
+        button.click();
+        const feedback = document.querySelector('[data-result] [data-share-feedback]');
+        for (let i = 0; i < 40 && !feedback?.textContent; i++) await new Promise(resolve => setTimeout(resolve, 50));
+        if (feedback?.textContent !== 'Link copied') return null;
+        const value = await navigator.clipboard.readText();
+        return value === location.href ? value : null;
+      })()`, true);
+      check(copied === new URL(href, siteOrigin).href, `${label}: copy share link must preserve the first recipe`);
+      if (copied && new URL(copied).origin === new URL(siteOrigin).origin) shared = new URL(copied);
+    } finally {
+      await call('Browser.resetPermissions');
+    }
+  }
+  await navigate(page.reverse);
+  await checkSurface(width, '/', ['[data-target-select]', '[data-target-result]', '[data-target-result] .pair-row']);
+  const reverse = await evaluate(`(() => {
+    document.querySelector('[data-target-result] [data-show-all-pairs]')?.click();
+    return {
+      child: document.querySelector('[data-target-result] h3')?.textContent,
+      rows: [...document.querySelectorAll('[data-target-result] .pair-row')].map(row =>
+        [row.firstElementChild.textContent, row.lastElementChild.textContent].sort())
+    };
+  })()`);
+  check(reverse.child === 'Anubis' && recipes.every((pair) => {
+    const names = pair.map((pal) => pal.name).sort();
+    return reverse.rows.some(([a, b]) => a === names[0] && b === names[1]);
+  }), `${label}: expanded reverse lookup must contain every guide pair`);
+  if (shared) {
+    await navigate(`${shared.pathname}${shared.search}${shared.hash}`);
+    await checkRecipe(recipes[0], 'reopened clipboard URL');
+  }
+}
+
 for (const viewport of viewports) {
   const { width } = viewport;
   await call("Emulation.setDeviceMetricsOverride", viewport);
@@ -118,6 +211,11 @@ for (const viewport of viewports) {
   }
   check(home.faq === 5, `${width}px: homepage five visible FAQs`);
   await checkSurface(width, "/", ["[data-parents-form]", "#parentA", "#parentB", "main a[href='/palcalc/']"]);
+
+  if (production) {
+    check(await evaluate(`!!document.querySelector('main a[href="/breeding/anubis/"]')`), `${width}px: contextual Anubis guide entry`);
+    await checkAnubisGuide(width);
+  }
 
   await navigate("/palcalc/");
   await checkSurface(width, "/palcalc/", ["main .prose", "main .prose code", "main .prose a[href='https://github.com/tylercamp/palcalc']", "main .prose a[href='/how-to-use/']", "main .prose a[href='/guide/breeding-basics/']"]);
@@ -173,8 +271,11 @@ check(invalidResult?.includes("Invalid shared URL"), "invalid shared parent URL 
 const routeStatuses = await evaluate(`Promise.all(['/','/palcalc/','/chain/','/combos/','/guide/','/how-to-use/','/guide/breeding-basics/','/privacy/','/terms/','/disclaimer/','/data-sources/','/about/','/404.html','/robots.txt','/sitemap.xml'].map(async path => [path,(await fetch(path)).status]))`, true);
 for (const [path, status] of routeStatuses) check(status === 200, `${path} HTTP ${status}`);
 const sitemap = await evaluate(`fetch('/sitemap.xml').then(r=>r.text())`, true);
-if (production) check(sitemap.includes('<loc>https://palworldbreedingcombos.com/palcalc/</loc>'), "production sitemap must include PalCalc");
-else check(!sitemap.includes('<url>'), "candidate sitemap must be empty");
+if (production) {
+  check(sitemap.includes('<loc>https://palworldbreedingcombos.com/palcalc/</loc>'), "production sitemap must include PalCalc");
+  check(sitemap.includes('<loc>https://palworldbreedingcombos.com/breeding/anubis/</loc>'), "production sitemap must include Anubis");
+  check(await evaluate(`fetch('/breeding/anubis/').then(r => r.status)`, true) === 200, 'Anubis guide HTTP status');
+} else check(!sitemap.includes('<url>'), "candidate sitemap must be empty");
 
 await navigate("/chain/");
 
@@ -191,7 +292,7 @@ const report = {
   status: failures.length ? "fail" : "pass",
   build: production ? "production" : "candidate",
   viewports: viewports.map(({ width, height }) => `${width}x${height}`),
-  responsiveRoutes: ["/", "/palcalc/", "/combos/", "/chain/"],
+  responsiveRoutes: ["/", "/palcalc/", "/combos/", "/chain/", ...(production ? [anubisPath] : [])],
   consoleErrors: consoleErrors.length,
   networkErrors: networkErrors.length,
   screenshot: absoluteScreenshot,
