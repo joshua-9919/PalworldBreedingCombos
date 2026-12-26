@@ -276,7 +276,7 @@ function homeAnubisSection() {
     <p>Yes. You can hatch your first Anubis with this pair: <strong>${parents} → Anubis</strong>. Put one male and one female of these two species in the Breeding Farm, supply Cake and incubate their egg. Either species can be the male for this pairing.</p>
     <h2>Skip pairs that already need Anubis</h2>
     <p>In the Palworld 1.0 breeding calculator, choose <strong>Target → Parents</strong>, enter <strong>Anubis</strong> as the Target Pal and select <strong>Find parent combinations</strong>. Each row under <strong>Direct parent combinations</strong> shows two parents, not a parent and its child.</p>
-    <p>Check both sides of the plus sign. Anubis + Anubis can give you another Anubis, but it can’t give you your first. Skip any row with Anubis on either side. Look for <strong>${parents}</strong> or another pair you already have in your Palbox. Select <strong>Show all</strong> if you need more options.</p>
+    <p>Check both sides of the plus sign. Anubis + Anubis can give you another Anubis, but it can’t give you your first. Skip any row with Anubis on either side. Look for <strong>${parents}</strong> or another pair you already have in your Palbox. Select <strong>Show all</strong> if you need more options. <a href="/how-to-use/#pair-not-visible">what if the pair isn’t visible?</a></p>
     <h2>Check the parents in the calculator</h2>
     <p>Switch to <strong>Parents → Child</strong> and enter the two names from the same row. Match the exact variants, then select <strong>Calculate offspring</strong>. For the example above, you should see <strong>Anubis</strong> under <strong>Expected offspring</strong>.</p>
     <nav aria-label="Anubis calculator shortcuts"><ol class="breeding-steps">
@@ -654,7 +654,7 @@ const howToBody = prosePage(
     <li>Under <strong>Direct parent combinations</strong>, confirm that the heading says <strong>Felbat</strong>. The list starts with up to 24 pairs. If the count shows more pairs than are visible, select the <strong>Show all</strong> button below the rows; its label includes the total number of combinations.</li>
     <li>Look for <strong>Nyafia</strong> and <strong>Dinossom Lux</strong> on the same row, separated by a plus sign. Either order matches. If a row shows gender labels, read each label next to its parent’s name.</li>
   </ol>
-  <h2>What if the pair isn’t visible?</h2>
+  <h2 id="pair-not-visible">What if the pair isn’t visible?</h2>
   <ul>
     <li><strong>Check the count first.</strong> If it still shows only part of the list, expand the results before searching for either name. Running the lookup again can bring back the shorter list. Palbox exclusions belong to the Chain Planner; they do not filter this list.</li>
     <li><strong>Check the selections.</strong> If the result heading isn’t Felbat, or you get <strong>No validated result</strong>, choose Felbat from the suggestions and run the lookup again. On the forward lookup, make sure you picked Dinossom Lux, not Dinossom.</li>
