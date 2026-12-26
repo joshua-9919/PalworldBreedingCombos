@@ -106,8 +106,11 @@ for (const required of ["robots.txt", "sitemap.xml", "_redirects", "404.html", "
 }
 if (!redirects.includes("Cloudflare Bulk Redirects") || !redirects.includes("does not support domain-level matching")) errors.push("Cloudflare host redirect handoff missing");
 
+const anubisPath = "/breeding/anubis/";
 const interactiveRoutes = ["/", "/combos/", "/chain/"];
 const staticRoutes = ["/palcalc/", "/how-to-use/", "/guide/", "/guide/breeding-basics/", "/data-sources/", "/about/", "/contact/", "/privacy/", "/terms/", "/disclaimer/", "/guide/breeding-formula/"];
+if (pages.get("/")?.html.includes('data-build="production"')) staticRoutes.push(anubisPath);
+else if (pages.has(anubisPath)) errors.push(`${anubisPath}: unapproved preview data must not generate this guide`);
 for (const route of [...interactiveRoutes, ...staticRoutes]) {
   const page = pages.get(route);
   if (!page) { errors.push(`missing generated route ${route}`); continue; }
@@ -255,6 +258,11 @@ const requiredLinks = new Map([
   ["/chain/", ["/", ...guides]],
   ["/combos/", [...guides, "/chain/"]]
 ]);
+if (production) {
+  requiredLinks.get("/").push(anubisPath);
+  requiredLinks.get("/combos/").push(anubisPath);
+  requiredLinks.set(anubisPath, ["/", ...guides, "/data-sources/"]);
+}
 function linkProblem(links, destination, unique = false) {
   const matches = links.filter((href) => href.split("#")[0] === destination);
   if (!matches.length) return "missing contextual link";
@@ -495,6 +503,76 @@ if (production && home && guide && chain && breedingGuide) {
     || !validSpecial || !special.every((row) => hasReverse(row) && displays(breedingGuide, row, special.length === 2))
     || anyOrder(special[0], ordinary[0].parentAId, ordinary[0].parentBId)) {
     errors.push("/guide/: ordinary and special links must match distinct dataset pairs and their stated outcomes");
+  }
+  const anubisGuide = pages.get(anubisPath);
+  if (anubisGuide) {
+    const target = bySlug.get("anubis");
+    const canonical = `${origin}${anubisPath}`;
+    const copy = text(anubisGuide.main);
+    for (const field of ["title", "description", "h1", "canonical"]) {
+      if (!anubisGuide[field] || [...pages].some(([path, page]) => path !== anubisPath
+        && page[field].toLowerCase() === anubisGuide[field].toLowerCase())) {
+        errors.push(`${anubisPath}: missing or duplicate ${field}`);
+      }
+    }
+    if (anubisGuide.canonical !== canonical || anubisGuide.ogUrl !== canonical || anubisGuide.robots !== "index,follow"
+      || sitemapLocations.filter((url) => url === canonical).length !== 1 || !anubisGuide.html.includes('<html lang="en"')) {
+      errors.push(`${anubisPath}: expected English, indexable self-canonical page with one sitemap entry`);
+    }
+    requireTopics(anubisPath, copy, [/how to breed Anubis in Palworld 1\.0/i, /Palworld 1\.0 breeding calculator/i,
+      /Palbox/i, /exact variant/i, /one male and one female/i, /gender/i, /Breeding Farm/i, /Cake/i]);
+    if (!target?.breedable || target.name !== "Anubis" || datasetVersion !== approvedVersion
+      || ![datasetVersion, revision, `Palworld ${gameVersion}`, verificationStatus, dataset.manifest.generatedAt.slice(0, 10)].every((value) => copy.includes(value))
+      || !sourceTables.some((source) => source.locator.endsWith("/breeding.json") && anubisGuide.links.includes(source.locator))) {
+      errors.push(`${anubisPath}: target, active dataset or pinned source evidence missing`);
+    }
+    const targetLinks = exampleUrls(anubisGuide).filter((url) => url.searchParams.has("target"));
+    const backward = targetLinks[0];
+    if (targetLinks.length !== 1 || backward.pathname !== "/" || backward.hash !== "#calculator"
+      || !hasParams(backward, ["mode", "target"]) || backward.searchParams.get("mode") !== "target"
+      || backward.searchParams.get("target") !== target?.slug) errors.push(`${anubisPath}: invalid Anubis reverse lookup`);
+
+    // editorialMain excludes navigation. Include the homepage shortcut nav here so its
+    // original Anubis example cannot slip into the new guide in either parent order.
+    const key = (row) => [row.parentAId, row.parentBId].sort().join(":");
+    const homepageRows = bodyLinks(home.html).filter((href) => href.startsWith("/?"))
+      .flatMap((href) => pairRows(new URL(href, origin)));
+    const excluded = new Set(homepageRows.map(key));
+    if (!homepageRows.some((row) => row.childId === target?.id)) errors.push("/: missing original Anubis shortcut pair");
+    const cards = [...anubisGuide.main.matchAll(/<li class="anubis-recipe">([\s\S]*?)<\/li>/g)].map((match) => match[1]);
+    const seen = new Set();
+    const names = [];
+    if (cards.length !== 3 || pairLinks(anubisGuide).length !== cards.length) errors.push(`${anubisPath}: expected three linked recipe rows`);
+    for (const card of cards) {
+      const links = bodyLinks(card);
+      const url = new URL(links[0] || "/", origin);
+      const rows = pairRows(url);
+      const a = bySlug.get(url.searchParams.get("parentA"));
+      const b = bySlug.get(url.searchParams.get("parentB"));
+      const row = rows[0];
+      if (links.length !== 1 || url.origin !== origin || rows.length !== 1 || !a || !b || !target
+        || row.childId !== target.id || row.verificationStatus !== "verified" || !unrestricted(row) || !hasReverse(row)
+        || [a, b].some((pal) => pal.id === target.id || pal.availability === "unavailable")
+        || row.parentAId !== [a.id, b.id].sort()[0] || excluded.has(key(row)) || seen.has(key(row))) {
+        errors.push(`${anubisPath}: invalid, ambiguous, repeated or homepage pair ${url.search}`);
+        continue;
+      }
+      seen.add(key(row));
+      const label = `${a.name} + ${b.name} → ${target.name}`;
+      names.push(label);
+      if (!text(card).includes(label) || !text(card).includes(`Paldeck #${a.paldexNo} + #${b.paldexNo}`)
+        || !/one male, one female/i.test(text(card)) || !card.includes("data-anubis-forward")) {
+        errors.push(`${anubisPath}: exact parent names, variant numbers or gender conditions differ for ${url.search}`);
+      }
+    }
+    const schema = [...anubisGuide.html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)]
+      .flatMap((match) => JSON.parse(match[1])["@graph"] || []);
+    const items = schema.find((item) => item["@type"] === "ItemList")?.itemListElement;
+    if (!schema.some((item) => item["@type"] === "Article" && item.mainEntityOfPage === canonical)
+      || !schema.some((item) => item["@type"] === "BreadcrumbList") || seen.size !== 3
+      || JSON.stringify(items?.map((item) => item.name)) !== JSON.stringify(names)) {
+      errors.push(`${anubisPath}: structured data must match all three validated recipes`);
+    }
   }
   const homePairs = pairLinks(home).map(pairRows);
   if (homePairs.length !== 1 || homePairs[0].length !== 1 || !unrestricted(homePairs[0][0]) || !hasReverse(homePairs[0][0])
