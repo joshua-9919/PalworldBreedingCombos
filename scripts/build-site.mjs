@@ -5,6 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { findShortestChain } from "../src/chain-engine.js";
 import { buildParentPairs } from "../src/pair-engine.js";
 import { analyticsTags } from "../src/site-settings.js";
+import { buildBreedingEvidence } from "./breeding-1-0-evidence.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const out = join(root, "dist");
@@ -585,6 +586,12 @@ const guideBody = () => {
   );
 };
 
+// Only the evidence module can classify these recipes. Its diagnostic observations
+// are deliberately not a fallback for missing rule or original-table evidence.
+const checksPath = "/breeding/1-0-checks/";
+const checksEvidence = productionMode ? buildBreedingEvidence(dataset) : null;
+const publishChecks = checksEvidence?.ok === true && checksEvidence.publishable === true;
+
 const palcalcHeading = "PalCalc or a browser breeding calculator?";
 const palcalcBody = prosePage(
   palcalcHeading,
@@ -629,6 +636,7 @@ const palcalcBody = prosePage(
   <p>The October 2026 production update pinned <strong>PalCalc v1.22.0</strong> at commit <code>8566b9addf72e62bc424c59293afd97eacb038ec</code>. Palworld 1.0 is the game version; v1.22.0 identifies the upstream project release. A new upstream release does not automatically change the results here.</p>
   ${fixtureMode ? "" : `<p>The dataset in this build is <code>${escapeHtml(dataset.manifest.datasetVersion)}</code> for Palworld <code>${escapeHtml(dataset.manifest.gameVersion)}</code>, with source revision <code>${escapeHtml(dataset.manifest.sourceRevision)}</code>. Its verification status is <strong>${escapeHtml(dataset.manifest.verificationStatus)}</strong>.</p>`}
   <p>The normalization includes a separately reviewed Astralym record and keeps the older Snock Lux name as an alias for Snock Terra. Roster values and comparable unique combinations were cross-checked against Palworld Tools; selected records were also checked in PalDB. These checks do not establish that every outcome was tested in-game or that a different patch will match. See <a href="/data-sources/">Data Sources and Version History</a> for the review record and known gaps.</p>
+  ${publishChecks ? `<p>Want to check how the records translate into an egg? <a href="${checksPath}">Compare an ordinary breeding pair with a special combination in Palworld 1.0</a> and open both results in the browser calculator.</p>` : ""}
   <h3>When a lookup does not match</h3>
   <details open><summary>Why can’t I find a Pal?</summary><p>Choose a suggestion by English name or Paldeck number. Check the variant as well as the base name. An older name may have changed, and a Pal added in a later game patch may not be in this roster.</p></details>
   <details><summary>Why does another calculator show a different child?</summary><p>Compare the game version, source revision and exact parent variants. If the result lists gender-dependent offspring, match the parent genders too. A difference in source versions is a reason to investigate, not proof that either result is wrong.</p></details>
@@ -814,6 +822,119 @@ const pages = [
   ["/disclaimer/", document({ path:"/disclaimer/", title:"Disclaimer – Palworld Breeding Combos", description:"Unofficial fan-tool and accuracy disclaimer.", body:prosePage("Unofficial Fan Tool Disclaimer","This is an independent, unofficial fan-made tool.",`<h2>No affiliation</h2><p>This site is not affiliated with, endorsed by, or sponsored by Pocketpair. Palworld and related names belong to their respective owners.</p><h2>Accuracy boundary</h2><p>Results are tied to the game version, dataset revision and verification status displayed by the site. No result is guaranteed.</p><h2>Assets and sources</h2><p>The MVP uses original interface graphics and requires source/rights evidence for production datasets and any future media assets.</p><h2>Fan-content boundary</h2><p>Pocketpair's <a href="https://www.pocketpair.jp/en/guidelines-derivativework-en/">Guidelines for Derivative Works</a> prohibit highly commercial or profit-oriented use and content that could be mistaken for official products. This MVP therefore launches without ads, payment, affiliate monetization or official game artwork; any monetization or asset expansion requires a new review.</p>`) })]
 ];
 
+function recipeChecksPage(copy, evidence) {
+  const { manifest, approval, sources, rules, recipes, rankSample } = evidence;
+  const { ordinary, special } = recipes;
+  const { inputs, links } = copy;
+  const e = escapeHtml;
+  const requiredCopy = [copy.title, copy.description, copy.introduction, copy.versionNote,
+    inputs.parentA, inputs.parentB, inputs.help, inputs.decoded, inputs.powerUnit,
+    ...["ordinary", "special"].flatMap((kind) => {
+      const check = copy.checks[kind];
+      return [check.heading, check.explanation, check.action];
+    })];
+  if (copy.path !== checksPath || links.calculator !== "/#calculator"
+    || links.basics !== "/guide/breeding-basics/" || links.sources !== "/data-sources/"
+    || !Array.isArray(copy.mismatch) || copy.mismatch.length < 3
+    || ![...requiredCopy, ...copy.mismatch].every((value) => typeof value === "string" && value.trim())) {
+    throw new Error(`BREEDING_1_0_RELEASE_BLOCKED: incomplete editorial copy or invalid route for ${checksPath}`);
+  }
+  const citation = (source, label) => `<a href="${e(source.url)}">${e(label)}</a>`;
+  const label = (recipe) => `${recipe.requiredInputs.parentA.name} + ${recipe.requiredInputs.parentB.name} → ${recipe.lookup.child.name}`;
+  const cards = ["ordinary", "special"].map((kind) => {
+    const recipe = recipes[kind];
+    const { parentA, parentB } = recipe.requiredInputs;
+    const { child } = recipe.lookup;
+    // Compare the evidence URL with the same HTML query encoder used by the
+    // existing guides. Never regenerate a link for a mismatched observation.
+    if (recipe.kind !== kind || recipe.expected.id !== child.id
+      || recipe.lookup.verificationStatus !== "verified" || recipe.decoded.unit !== inputs.powerUnit
+      || e(recipe.href) !== parentsUrl(parentA, parentB)
+      || recipe.calculation.method !== (kind === "ordinary" ? "unique-nearest-eligible" : "original-special-record")) {
+      throw new Error(`BREEDING_1_0_RELEASE_BLOCKED: ${kind} result or calculator URL does not match the evidence`);
+    }
+    return `<section class="recipe-card" data-recipe="${kind}" aria-labelledby="${kind}-recipe">
+      <h2 id="${kind}-recipe">${kind === "ordinary" ? "Ordinary pair" : "Special combination"}</h2>
+      <p class="recipe-outcome">${e(parentA.name)} + ${e(parentB.name)} → <strong>${e(child.name)}</strong></p>
+      <dl class="recipe-identities">
+        <div><dt>${e(inputs.parentA)}</dt><dd>${e(parentA.name)} · #${e(parentA.paldexNo)}</dd></div>
+        <div><dt>${e(inputs.parentB)}</dt><dd>${e(parentB.name)} · #${e(parentB.paldexNo)}</dd></div>
+        <div><dt>Expected offspring</dt><dd>${e(child.name)} · #${e(child.paldexNo)}</dd></div>
+      </dl>
+      <a class="button primary recipe-open" data-recipe-forward="${kind}" href="${e(recipe.href)}">${e(copy.checks[kind].action)} →</a>
+    </section>`;
+  }).join("");
+
+  const { parentA, parentB } = ordinary.requiredInputs;
+  const powers = ordinary.decoded;
+  const calculation = ordinary.calculation;
+  const record = special.calculation.record;
+  const exceptionArray = rules.specialTable.arrayPath.join(".") || "root array";
+  const body = prosePage(copy.title, copy.introduction,
+    `<div class="recipe-checks">
+      <p class="recipe-edition">Palworld ${e(manifest.gameVersion)} · PalCalc ${e(approval.release)} · <a href="#recipe-sources">Check the source tables</a></p>
+      <div class="recipe-grid">${cards}</div>
+      <h2>What do I enter in the calculator?</h2>
+      <p><strong>Required inputs:</strong> ${e(inputs.help)} Use the English name or Paldeck identifier for each parent in <a href="${e(links.calculator)}">Parents → Child on the homepage</a>. Both recipes need one male and one female in the Breeding Farm, but neither record assigns a particular gender to either species.</p>
+      <p><strong>Decoded values:</strong> ${e(inputs.decoded)} The offspring is the result of the lookup, not a third input.</p>
+      <p>Open either pair above and compare <strong>Expected offspring</strong> with the name after the arrow. Use <strong>Copy share link</strong> to save that selection. To check another pair, replace the parents and select <strong>Calculate offspring</strong>.</p>
+
+      <h2>${e(copy.checks.ordinary.heading)}</h2>
+      <p>${e(copy.checks.ordinary.explanation)}</p>
+      <p>The ${citation(rules.specialTable, "original special-combination table")} has no entry for ${e(parentA.name)} and ${e(parentB.name)}. The roster gives ${e(parentA.name)} <strong>${e(powers.parentAPower)}</strong> and ${e(parentB.name)} <strong>${e(powers.parentBPower)}</strong> ${e(powers.unit)}.</p>
+      <div class="recipe-working">
+        <p><strong>Mean breeding power</strong></p>
+        <p class="recipe-equation">(${e(powers.parentAPower)} + ${e(powers.parentBPower)}) ÷ 2 = ${e(calculation.mean)} ${e(calculation.unit)}</p>
+        <p>${e(ordinary.lookup.child.name)} has ${e(powers.childPower)} ${e(powers.unit)}. Its distance from the mean is ${e(calculation.distance)} ${e(calculation.unit)}.</p>
+      </div>
+      <p>Using the ${citation(rules.ordinaryRule, "ordinary breeding-power formula")}, we compared the mean with the original roster before checking the recorded offspring. <strong>${e(ordinary.lookup.child.name)}</strong> was the unique closest match. Its roster entry meets the ${citation(rules.eligibility, "offspring eligibility rule")} with <code>${e(calculation.eligibleField)} = ${e(calculation.eligibleValue)}</code>.</p>
+      <p>The separate Palworld Tools sample <code>${e(rankSample.sourceId)}</code> confirms the two parent powers only. The calculated match agrees with both the original breeding table and the calculator’s dataset. This example does not establish how a fractional mean or a tie should be resolved.</p>
+
+      <h2>${e(copy.checks.special.heading)}</h2>
+      <p>${e(copy.checks.special.explanation)}</p>
+      <p>Look up <strong>${e(special.requiredInputs.parentA.name)} + ${e(special.requiredInputs.parentB.name)}</strong> in the ${citation(rules.specialTable, "original special-combination table")}. In <code>${e(exceptionArray)}</code>, the record at zero-based index <code>${e(record.index)}</code> uses these internal names:</p>
+      <div class="recipe-working">
+        <p class="recipe-equation"><code>${e(record.parentA)} + ${e(record.parentB)} → ${e(record.child)}</code></p>
+        <p>Both gender fields are <code>WILDCARD</code>. The child’s roster name is <strong>${e(special.lookup.child.name)}</strong>.</p>
+      </div>
+      <p>The ${citation(rules.specialPriority, "special-combination priority rule")} tells you to use this entry instead of averaging the parents’ powers. We checked its child separately against the original breeding table and the site’s recorded result. The two agree.</p>
+
+      <h2 id="recipe-sources">Which version and tables are these checks based on?</h2>
+      <p>${e(copy.versionNote)}</p>
+      <p>Both checks use <strong>PalCalc ${e(approval.release)}</strong>, commit <code>${e(approval.commit)}</code>, for Palworld ${e(manifest.gameVersion)}.</p>
+      <ul>
+        <li>${citation(sources.roster, `${sources.roster.path} — ${sources.roster.table} table`)}: match the name, Paldeck number and variant, then read <code>InternalName</code> and <code>BreedingPower</code>.</li>
+        <li>${citation(sources.pairings, `${sources.pairings.path} — ${sources.pairings.table} table`)}: find both internal parent names and their gender fields on the same record. Match <code>ChildInternalName</code> back to the roster. This table confirms the recorded child, not whether the pair is an exception.</li>
+      </ul>
+      <dl class="recipe-versions">
+        <div><dt>Game version</dt><dd>Palworld ${e(manifest.gameVersion)}</dd></div>
+        <div><dt>Dataset</dt><dd><code>${e(manifest.datasetVersion)}</code></dd></div>
+        <div><dt>Generated</dt><dd>${e(new Date(manifest.generatedAt).toISOString().slice(0, 10))}</dd></div>
+        <div><dt>Verification</dt><dd>${e(manifest.verificationStatus)}</dd></div>
+      </dl>
+      <details><summary>Source revision and checksums</summary><p><code>${e(manifest.sourceRevision)}</code></p></details>
+      <p>These are independent checks against source records, not reports of eggs hatched in-game. See <a href="${e(links.sources)}">Data Sources and Version History</a> for the review scope and known gaps.</p>
+
+      <h2>What if your egg or another calculator gives a different result?</h2>
+      <ol class="breeding-steps">${copy.mismatch.map((step) => `<li>${e(step)}</li>`).join("")}</ol>
+      <p>Record the exact parents and the species that hatched in your game. Compare them with the source row for the same versions. If the records disagree, <a href="/contact/">report the pair and both results</a> with your game version and the calculator’s dataset label. A mismatch alone does not show which patch changed a recipe.</p>
+      <p>New to eggs and Cake? Start with <a href="${e(links.basics)}">breeding basics for beginners</a>, or follow the <a href="/how-to-use/">calculator walkthrough</a> to check a result in both directions.</p>
+    </div>`);
+  const list = { "@type":"ItemList", "name":"Palworld 1.0 breeding recipe checks",
+    "itemListElement":[ordinary, special].map((recipe, index) => ({
+      "@type":"ListItem", "position":index + 1, "name":label(recipe)
+    })) };
+  return document({
+    path: checksPath, title: copy.title, description: copy.description, active: "guide", body,
+    schema: graph(article(copy.title, checksPath), breadcrumbs(checksPath, "1.0 Breeding Recipe Checks"), list)
+  });
+}
+
+if (publishChecks) {
+  const copy = JSON.parse(await readFile(join(root, "content/breeding-1-0-checks.json"), "utf8"));
+  pages.push([checksPath, recipeChecksPage(copy, checksEvidence)]);
+}
+
 // This is a reviewed, single-topic editorial page, not bulk roster-page generation.
 // Never publish fixture or partially verified candidate pairings as guide content.
 if (anubis) {
@@ -856,5 +977,14 @@ const productionCspHeader = productionMode
   : "";
 await writeFile(join(out, "_headers"), `/assets/*\n  Cache-Control: public, max-age=0, must-revalidate\n\n/*.html\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: strict-origin-when-cross-origin\n  Permissions-Policy: camera=(), microphone=(), geolocation=()\n${productionCspHeader}`);
 await writeFile(join(out, "404.html"), document({ path:"/404/", title:"Page Not Found – Palworld Breeding Combos", description:"The requested page was not found.", indexable:false, canonicalize:false, includeSchema:false, body:prosePage("Page not found","This route is not available.",`<p><a href="/">Return to the breeding calculator</a> or browse <a href="/combos/">all combos</a>.</p>`) }));
+
+// Keep the existing routes inspectable on a blocked build, but never report a
+// successful production release when the recipe checks could not be published.
+if (productionMode && (!publishChecks || sitemapPaths.filter((path) => path === checksPath).length !== 1)) {
+  const reasons = checksEvidence?.diagnostics?.length
+    ? checksEvidence.diagnostics : ["Expected exactly one verified recipe checks page and sitemap entry."];
+  throw new Error([`BREEDING_1_0_RELEASE_BLOCKED: ${checksPath} is not ready for publication.`,
+    ...reasons.map((reason) => `- ${reason}`)].join("\n"));
+}
 
 console.log(JSON.stringify({ mode: fixtureMode ? "fixture" : candidateMode ? "candidate" : "production", pages: pages.length, output: out }, null, 2));
