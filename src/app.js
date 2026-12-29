@@ -84,6 +84,14 @@ function initParentsCalculator(params) {
   const form = document.querySelector("[data-parents-form]");
   if (!form) return;
   const output = document.querySelector("[data-result]");
+  const initialResult = output.innerHTML;
+  // Clear the previous egg and share URL before native required-field validation can stop submission.
+  form.addEventListener("input", () => {
+    if (!output.classList.contains("result-ready")) return;
+    output.classList.remove("result-ready");
+    output.innerHTML = initialResult;
+    updateQuery({});
+  });
   const render = () => {
     const parentAInput = form.elements.namedItem("parentA");
     const parentBInput = form.elements.namedItem("parentB");
