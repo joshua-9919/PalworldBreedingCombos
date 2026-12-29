@@ -1,5 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
+import assert from "node:assert/strict";
+import { buildBreedingEvidence } from "./breeding-1-0-evidence.mjs";
 
 const [debugOrigin = "http://127.0.0.1:9223", siteOrigin = "http://127.0.0.1:4173", datasetPath = "/tmp/pbc-launch-candidate.json", screenshotPath = "orchestrator/evidence/qa/candidate-mobile.png"] = process.argv.slice(2);
 const dataset = JSON.parse(await readFile(resolve(datasetPath), "utf8").catch((error) => {
@@ -10,7 +12,10 @@ const pals = new Map(dataset.pals.map((pal) => [pal.id, pal]));
 const firstCombo = dataset.combinations?.find((combo) => combo.parentAGender === "WILDCARD" && combo.parentBGender === "WILDCARD"
   && combo.childId !== combo.parentAId && combo.childId !== combo.parentBId
   && [combo.parentAId, combo.parentBId, combo.childId].every((id) => pals.get(id)?.breedable));
-if (!firstCombo) throw new Error("Browser QA requires a complete candidate or production dataset with a reachable one-step breeding result");
+if (!firstCombo) throw new Error("Browser QA cannot run: a complete candidate or production dataset with a reachable one-step breeding result is required; fixtures cannot verify recipe links");
+const checksPath = "/breeding/1-0-checks/";
+const recipeEvidence = buildBreedingEvidence(dataset);
+const recipeRuns = [];
 const failures = [];
 const consoleErrors = [];
 const networkErrors = [];
@@ -49,14 +54,29 @@ const call = (method, params = {}) => new Promise((resolveCall, reject) => {
 });
 const evaluate = async (expression, awaitPromise = false) => {
   const result = await call("Runtime.evaluate", { expression, awaitPromise, returnByValue: true });
-  if (result.exceptionDetails) throw new Error(result.exceptionDetails.text);
+  if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description || result.exceptionDetails.text);
   return result.result.value;
 };
 const delay = (ms) => new Promise((resolveDelay) => setTimeout(resolveDelay, ms));
-const navigate = async (path) => {
+const waitFor = async (expression, label) => {
+  const deadline = Date.now() + 8000;
+  while (Date.now() < deadline) {
+    try {
+      if (await evaluate(expression)) return;
+    } catch (error) {
+      // A real link click can destroy the old execution context mid-poll.
+      if (!/context was destroyed|cannot find context|execution context is not available/i.test(error.message)) throw error;
+    }
+    await delay(80);
+  }
+  throw new Error(`Timed out waiting for ${label}`);
+};
+const atRoute = (path, condition) => `location.href === ${JSON.stringify(new URL(path, siteOrigin).href)} && (${condition})`;
+const navigate = async (path, ready) => {
   const navigation = await call("Page.navigate", { url: `${siteOrigin}${path}` });
   if (navigation.errorText) throw new Error(`Cannot load ${siteOrigin}${path}: ${navigation.errorText}`);
-  await delay(1200);
+  if (ready) await waitFor(atRoute(path, ready), `navigation to ${path}`);
+  else await delay(1200);
 };
 const check = (condition, label) => { if (!condition) failures.push(label); };
 
@@ -96,6 +116,235 @@ async function checkSurface(width, route, selectors) {
   check(!surface.outside.length, `${label}: missing or clipped elements: ${surface.outside.join(", ")}`);
   check(surface.tracking, `${label}: analytics bootstrap missing`);
   check(surface.production === production, `${label}: inconsistent build mode`);
+}
+
+// Use a hit-tested browser click. A reconstructed URL would not catch a
+// covered, misdirected or nonfunctional link in the rendered guide.
+async function clickControl(selector) {
+  const point = await evaluate(`(() => {
+    const nodes = document.querySelectorAll(${JSON.stringify(selector)});
+    if (nodes.length !== 1) return null;
+    const node = nodes[0];
+    node.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+    const rect = node.getBoundingClientRect();
+    const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+    if (!rect.width || !rect.height || node.disabled || !node.contains(document.elementFromPoint(x, y))) return null;
+    return { x, y };
+  })()`);
+  assert.ok(point, `missing, duplicated, disabled or covered control ${selector}`);
+  for (const type of ["mousePressed", "mouseReleased"]) {
+    await call("Input.dispatchMouseEvent", { type, ...point, button: "left", clickCount: 1 });
+  }
+}
+
+async function copyShareLink() {
+  await call("Page.bringToFront");
+  await call("Browser.grantPermissions", { origin: new URL(siteOrigin).origin, permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] });
+  try {
+    assert.ok(await evaluate(`!!navigator.clipboard && !document.querySelector('[data-result] [data-share-feedback]')?.textContent`),
+      "clipboard unavailable or stale copy feedback");
+    await clickControl("[data-result] [data-share-result]");
+    await waitFor(`!!document.querySelector('[data-result] [data-share-feedback]')?.textContent`, "copy feedback");
+    assert.equal(await evaluate(`document.querySelector('[data-result] [data-share-feedback]').textContent`), "Link copied", "copy handler failed");
+    const copied = await evaluate("navigator.clipboard.readText()", true);
+    assert.ok(copied === await evaluate("location.href"), "clipboard does not contain the current result URL");
+    return copied;
+  } finally {
+    await call("Browser.resetPermissions");
+  }
+}
+
+async function scenario(label, run) {
+  const before = failures.length;
+  try {
+    await run();
+  } catch (error) {
+    failures.push(`${label}: ${error.message}`);
+  }
+  return failures.length === before;
+}
+
+const parentFields = ["parentA", "parentB"];
+const parentValues = (recipe) => parentFields.map((field) => {
+  const pal = recipe.requiredInputs[field];
+  return `${pal.paldexNo} · ${pal.name}`;
+});
+const resultReady = `!!document.querySelector('[data-result] .result-meta')`;
+const guideReady = `document.readyState === 'complete' && !!document.querySelector('main .recipe-checks')`;
+
+async function parentState() {
+  return evaluate(`(() => {
+    const output = document.querySelector('[data-parents-form] [data-result]');
+    const fields = ['parentA', 'parentB'].map(id => document.getElementById(id));
+    const visible = node => !!node?.getClientRects().length && getComputedStyle(node).visibility === 'visible';
+    return {
+      href: location.href, production: document.documentElement.dataset.build === 'production',
+      values: fields.map(node => node.value), missing: fields.filter(node => node.validity.valueMissing).map(node => node.id),
+      focused: document.activeElement?.id, ready: output.classList.contains('result-ready'),
+      headings: [...output.querySelectorAll('h3')].map(node => node.textContent.trim()),
+      titles: [...output.querySelectorAll('.result-title')].map(node => node.textContent.trim()),
+      visible: visible(output) && visible(output.querySelector('h3')) && fields.every(visible),
+      label: output.querySelector('.result-label')?.textContent, text: output.textContent,
+      shares: output.querySelectorAll('[data-share-result]').length,
+      pairs: output.querySelectorAll('.pair-row, .pair-list').length,
+      targets: [...output.querySelectorAll('a')].map(node => node.getAttribute('href')),
+      meta: [...output.querySelectorAll('.result-meta b')].map(node => node.textContent)
+    };
+  })()`);
+}
+
+async function expectRecipe(recipe, stage) {
+  const state = await parentState();
+  const expected = pals.get(recipe.expected.id);
+  const m = recipeEvidence.manifest;
+  assert.ok(expected && expected.id === recipe.lookup.child.id, `${stage}: independent offspring not in the QA roster`);
+  assert.ok(state.production && state.visible && state.ready, `${stage}: no visible production result`);
+  assert.equal(state.href, new URL(recipe.href, siteOrigin).href, `${stage}: wrong share parameters or fragment`);
+  assert.deepEqual(state.values, parentValues(recipe), `${stage}: wrong selected parent or variant`);
+  assert.deepEqual(state.missing, [], `${stage}: missing required input`);
+  assert.equal(state.label, "Expected offspring", `${stage}: not a single-child result`);
+  assert.deepEqual(state.headings, [expected.name], `${stage}: stale or incorrect offspring heading`);
+  assert.deepEqual(state.titles, [expected.name], `${stage}: expected only ${expected.name}`);
+  assert.deepEqual(state.targets, [`/combos/?target=${encodeURIComponent(expected.slug)}`], `${stage}: stale reverse lookup`);
+  assert.equal(state.pairs, 0, `${stage}: unexpected alternative results`);
+  assert.equal(state.shares, 1, `${stage}: missing or duplicate copy control`);
+  assert.deepEqual(state.meta, [m.gameVersion, m.datasetVersion, new Date(m.generatedAt).toISOString().slice(0, 10), m.sourceRevision, m.verificationStatus],
+    `${stage}: browser and pinned dataset metadata differ`);
+  const other = recipeEvidence.recipes[recipe.kind === "ordinary" ? "special" : "ordinary"];
+  assert.ok(!state.text.includes(other.lookup.child.name), `${stage}: previous offspring still present`);
+}
+
+async function expectNoRecipe(path, values, heading, stage) {
+  const state = await parentState();
+  assert.ok(state.production && state.visible && !state.ready, `${stage}: stale or hidden result panel`);
+  assert.equal(state.href, new URL(path, siteOrigin).href, `${stage}: stale or substituted share URL`);
+  assert.deepEqual(state.values, values, `${stage}: wrong invalid input state`);
+  assert.deepEqual(state.headings, [heading], `${stage}: expected the empty or invalid selection state`);
+  assert.equal(state.label, heading === "Choose a Pal to get started" ? "Expected offspring" : "No validated result", `${stage}: wrong status`);
+  assert.ok(!state.titles.length && !state.shares && !state.pairs && !state.targets.length,
+    `${stage}: derived child, pair, reverse link or share action survived invalid input`);
+  for (const recipe of Object.values(recipeEvidence.recipes)) {
+    assert.ok(!state.text.includes(recipe.lookup.child.name), `${stage}: stale offspring ${recipe.lookup.child.name}`);
+  }
+  return state;
+}
+
+async function pressKey(key, code, windowsVirtualKeyCode, text) {
+  const event = { key, code, windowsVirtualKeyCode };
+  await call("Input.dispatchKeyEvent", { type: text ? "keyDown" : "rawKeyDown", ...event, ...(text ? { text } : {}) });
+  await call("Input.dispatchKeyEvent", { type: "keyUp", ...event });
+}
+
+async function editParent(field, value) {
+  const focused = await evaluate(`(() => {
+    const input = document.getElementById(${JSON.stringify(field)});
+    input.focus(); input.select();
+    return document.activeElement === input;
+  })()`);
+  assert.ok(focused, `cannot focus ${field}`);
+  // CDP edits the real focused field; never assign .value or synthesize a
+  // submit event. Backspace must clear the result before native validation.
+  if (value) await call("Input.insertText", { text: value });
+  else await pressKey("Backspace", "Backspace", 8);
+}
+
+async function submitParents() {
+  assert.ok(await evaluate(`(() => {
+    const submit = document.querySelector('[data-parents-form] button[type=submit]');
+    submit.focus(); return document.activeElement === submit;
+  })()`), "cannot focus Calculate offspring");
+  await pressKey("Enter", "Enter", 13, "\r");
+}
+
+async function enterRecipe(recipe) {
+  const values = parentValues(recipe);
+  for (const [index, field] of parentFields.entries()) await editParent(field, values[index]);
+  await submitParents();
+  await expectRecipe(recipe, `keyboard ${recipe.kind}`);
+}
+
+async function checkRecipeGuide(width) {
+  const label = `${width}px ${checksPath}`;
+  if (!production || recipeEvidence.ok !== true || recipeEvidence.publishable !== true) {
+    const reason = !production ? "a production build is required" : recipeEvidence.diagnostics.join("; ");
+    failures.push(`${label}: prefill, clipboard, keyboard and query checks NOT RUN: ${reason}`);
+    return;
+  }
+  const { ordinary, special } = recipeEvidence.recipes;
+  if (ordinary.expected.id === special.expected.id) {
+    failures.push(`${label}: replacement regression requires different independently verified offspring`);
+    return;
+  }
+  await call("Page.bringToFront");
+  for (const recipe of [ordinary, special]) {
+    const stage = `${label} ${recipe.kind} prefill and clipboard`;
+    const passed = await scenario(stage, async () => {
+      await navigate(checksPath, guideReady);
+      const card = `main [data-recipe="${recipe.kind}"]`;
+      const link = `${card} a[data-recipe-forward="${recipe.kind}"]`;
+      await checkSurface(width, checksPath, [card, `${card} .recipe-outcome`, link]);
+      const published = await evaluate(`(() => {
+        const card = document.querySelector(${JSON.stringify(card)});
+        const link = document.querySelector(${JSON.stringify(link)});
+        return { href: link?.getAttribute('href'), label: card?.querySelector('.recipe-outcome')?.textContent.trim(),
+          count: document.querySelectorAll('main [data-recipe-forward]').length };
+      })()`);
+      const { parentA, parentB } = recipe.requiredInputs;
+      assert.equal(published.count, 2, "expected two recipe links");
+      assert.equal(published.label, `${parentA.name} + ${parentB.name} → ${recipe.lookup.child.name}`, "wrong published outcome");
+      assert.equal(published.href, recipe.href, "published prefill disagrees with pinned evidence");
+      await clickControl(link);
+      await waitFor(atRoute(recipe.href, resultReady), `actual ${recipe.kind} link to open ${recipe.href}`);
+      await checkSurface(width, "/", ["#parentA", "#parentB", "[data-result] .result-title", "[data-result] [data-share-result]"]);
+      await expectRecipe(recipe, "clicked prefill");
+      const copied = await copyShareLink();
+      assert.ok(copied === new URL(recipe.href, siteOrigin).href, "copied URL differs from the verified prefill");
+      const shared = new URL(copied);
+      // Leave the document first: a same-URL fragment navigation could leave
+      // the already rendered result intact without testing URL restoration.
+      await navigate(checksPath, guideReady);
+      await navigate(`${shared.pathname}${shared.search}${shared.hash}`, resultReady);
+      await expectRecipe(recipe, "reopened clipboard URL");
+    });
+    if (passed) recipeRuns.push(stage);
+  }
+
+  for (const [index, field] of parentFields.entries()) {
+    for (const bad of ["", "not-a-real-pal"]) {
+      const invalid = `${bad ? "unknown" : "missing"} ${field}`;
+      const keyboard = `${label} keyboard ordinary → ${invalid} → special`;
+      const keyboardPassed = await scenario(keyboard, async () => {
+        await navigate("/#calculator");
+        await enterRecipe(ordinary);
+        const values = parentValues(ordinary);
+        values[index] = bad;
+        await editParent(field, bad);
+        const empty = "Choose a Pal to get started";
+        await expectNoRecipe("/#calculator", values, empty, "immediately after editing");
+        await submitParents();
+        const state = await expectNoRecipe("/#calculator", values, bad ? "Check this selection" : empty, "after Enter");
+        assert.deepEqual(state.missing, bad ? [] : [field], "native required-field validity mismatch");
+        if (!bad) assert.equal(state.focused, field, "native validation did not focus the missing parent");
+        // No navigation or form reset between the three keyboard states.
+        await enterRecipe(special);
+      });
+      if (keyboardPassed) recipeRuns.push(keyboard);
+
+      const query = `${label} query ordinary → ${invalid} → special`;
+      const queryPassed = await scenario(query, async () => {
+        await navigate(ordinary.href, resultReady);
+        await expectRecipe(ordinary, "initial query");
+        const params = new URLSearchParams(ordinary.query);
+        if (bad) params.set(field, bad); else params.delete(field);
+        const path = `/?${params}#calculator`;
+        await navigate(path, resultReady);
+        await expectNoRecipe(path, ["", ""], "Invalid shared URL", "invalid query");
+        await navigate(special.href, resultReady);
+        await expectRecipe(special, "replacement query");
+      });
+      if (queryPassed) recipeRuns.push(query);
+    }
+  }
 }
 
 let firstAnubisLink;
@@ -150,25 +399,12 @@ async function checkAnubisGuide(width) {
     await navigate(href);
     await checkRecipe(recipes[index], `recipe ${index + 1}`);
     if (index !== 0) continue;
-    // Exercise the real copy handler and clipboard, not a reconstructed query string.
-    await call('Page.bringToFront');
-    await call('Browser.grantPermissions', { origin: new URL(siteOrigin).origin, permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'] });
-    try {
-      const copied = await evaluate(`(async () => {
-        const button = document.querySelector('[data-result] [data-share-result]');
-        if (!button || !navigator.clipboard) return null;
-        button.click();
-        const feedback = document.querySelector('[data-result] [data-share-feedback]');
-        for (let i = 0; i < 40 && !feedback?.textContent; i++) await new Promise(resolve => setTimeout(resolve, 50));
-        if (feedback?.textContent !== 'Link copied') return null;
-        const value = await navigator.clipboard.readText();
-        return value === location.href ? value : null;
-      })()`, true);
-      check(copied === new URL(href, siteOrigin).href, `${label}: copy share link must preserve the first recipe`);
-      if (copied && new URL(copied).origin === new URL(siteOrigin).origin) shared = new URL(copied);
-    } finally {
-      await call('Browser.resetPermissions');
-    }
+    // Both guides exercise the same real copy handler and clipboard.
+    await scenario(`${label}: copy first recipe`, async () => {
+      const copied = await copyShareLink();
+      assert.ok(copied === new URL(href, siteOrigin).href, "copy share link must preserve the first recipe");
+      shared = new URL(copied);
+    });
   }
   await navigate(page.reverse);
   await checkSurface(width, '/', ['[data-target-select]', '[data-target-result]', '[data-target-result] .pair-row']);
@@ -216,6 +452,7 @@ for (const viewport of viewports) {
     check(await evaluate(`!!document.querySelector('main a[href="/breeding/anubis/"]')`), `${width}px: contextual Anubis guide entry`);
     await checkAnubisGuide(width);
   }
+  await scenario(`${width}px recipe regression setup`, () => checkRecipeGuide(width));
 
   await navigate("/palcalc/");
   await checkSurface(width, "/palcalc/", ["main .prose", "main .prose code", "main .prose a[href='https://github.com/tylercamp/palcalc']", "main .prose a[href='/how-to-use/']", "main .prose a[href='/guide/breeding-basics/']"]);
@@ -228,6 +465,11 @@ for (const viewport of viewports) {
   check(/PalCalc/i.test(guide.heading) && !guide.interactive, `${width}px: PalCalc must be a standalone guide`);
   check(guide.canonical === "https://palworldbreedingcombos.com/palcalc/", `${width}px: PalCalc canonical`);
   check(guide.robots === home.robots, `${width}px: PalCalc robots must match build mode`);
+  if (production) {
+    const entry = `main .prose a[href="${checksPath}"]`;
+    check(await evaluate(`document.querySelectorAll(${JSON.stringify(entry)}).length === 1`), `${width}px: expected one contextual PalCalc recipe entry`);
+    await checkSurface(width, "/palcalc/", [entry]);
+  }
 
   await navigate(`/?mode=parents&parentA=${parentA.slug}&parentB=${parentB.slug}`);
   const parentResult = await evaluate(`({ title:document.querySelector('[data-result] .result-title')?.textContent, generated:document.querySelector('[data-result]')?.textContent.includes('Generated') })`);
@@ -275,6 +517,8 @@ if (production) {
   check(sitemap.includes('<loc>https://palworldbreedingcombos.com/palcalc/</loc>'), "production sitemap must include PalCalc");
   check(sitemap.includes('<loc>https://palworldbreedingcombos.com/breeding/anubis/</loc>'), "production sitemap must include Anubis");
   check(await evaluate(`fetch('/breeding/anubis/').then(r => r.status)`, true) === 200, 'Anubis guide HTTP status');
+  check(sitemap.split(`<loc>https://palworldbreedingcombos.com${checksPath}</loc>`).length === 2, "production sitemap must include the recipe checks exactly once");
+  check(await evaluate(`fetch(${JSON.stringify(checksPath)}).then(r => r.status === 200 && !r.redirected)`, true), `${checksPath}: expected HTTP 200 without a redirect`);
 } else check(!sitemap.includes('<url>'), "candidate sitemap must be empty");
 
 await navigate("/chain/");
@@ -284,6 +528,11 @@ const absoluteScreenshot = resolve(screenshotPath);
 await mkdir(dirname(absoluteScreenshot), { recursive: true });
 await writeFile(absoluteScreenshot, Buffer.from(screenshot.data, "base64"));
 
+// Per viewport: two clicked/clipboard round trips and four invalid cases
+// through each of the keyboard and URL interfaces. No preview can pass this gate.
+const expectedRecipeRuns = viewports.length * (2 + parentFields.length * 2 * 2);
+check(production && recipeRuns.length === expectedRecipeRuns,
+  `production recipe regression incomplete: ${recipeRuns.length}/${expectedRecipeRuns} scenarios verified`);
 check(consoleErrors.length === 0, `console errors: ${consoleErrors.join("; ")}`);
 check(networkErrors.length === 0, `network errors: ${networkErrors.join("; ")}`);
 socket.close();
@@ -292,7 +541,8 @@ const report = {
   status: failures.length ? "fail" : "pass",
   build: production ? "production" : "candidate",
   viewports: viewports.map(({ width, height }) => `${width}x${height}`),
-  responsiveRoutes: ["/", "/palcalc/", "/combos/", "/chain/", ...(production ? [anubisPath] : [])],
+  responsiveRoutes: ["/", "/palcalc/", "/combos/", "/chain/", ...(production ? [anubisPath] : []), ...(recipeRuns.length ? [checksPath] : [])],
+  recipeChecks: { expected: expectedRecipeRuns, completed: recipeRuns.length, scenarios: recipeRuns },
   consoleErrors: consoleErrors.length,
   networkErrors: networkErrors.length,
   screenshot: absoluteScreenshot,
