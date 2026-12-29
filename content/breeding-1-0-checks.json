@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "path": "/breeding/1-0-checks/",
+  "title": "Palworld 1.0 Breeding Calculator: Check Two Recipes",
+  "description": "Compare an ordinary breeding pair with a special combination, check the recorded offspring and see which game and data versions the examples use.",
+  "introduction": "Start with the two Pals you plan to breed. These examples show why one pair can be checked using breeding power while another needs an exact entry in the special-combination table.",
+  "inputs": {
+    "parentA": "Parent 1",
+    "parentB": "Parent 2",
+    "help": "Choose both parents, including their exact variants. You do not enter a breeding power, a Paldeck number as a quantity or an expected child.",
+    "decoded": "Breeding powers come from the roster. Paldeck numbers identify species and variants; they are not breeding powers.",
+    "powerUnit": "breeding-power points"
+  },
+  "edition": {
+    "gameVersion": "1.0",
+    "datasetVersion": "palcalc-v28-v1.22.0-owner-approved-20261004",
+    "release": "v1.22.0",
+    "commit": "8566b9addf72e62bc424c59293afd97eacb038ec",
+    "approval": "data/approvals/owner-dataset-update-2026-10-04.json",
+    "ledger": "data/source-ledger/palcalc-v1.22.0.candidate.json"
+  },
+  "sources": {
+    "roster": {
+      "sourceId": "palcalc-db-v1-22-0",
+      "path": "PalCalc.Model/db.json",
+      "table": "Pals",
+      "fields": ["InternalName", "Name", "Id.PalDexNo", "Id.IsVariant", "BreedingPower"]
+    },
+    "pairings": {
+      "sourceId": "palcalc-breeding-v1-22-0",
+      "path": "PalCalc.Model/breeding.json",
+      "table": "Breeding",
+      "fields": ["Parent1InternalName", "Parent1Gender", "Parent2InternalName", "Parent2Gender", "ChildInternalName"]
+    }
+  },
+  "checks": {
+    "ordinary": {
+      "parents": ["Lamball", "Nitewing"],
+      "rankSample": "palworld-tools-build-24088745",
+      "heading": "Ordinary pair: check the breeding powers",
+      "explanation": "First rule out a special entry for these two parents. Add their breeding powers and divide by two. In this example the average is a whole number, so there is no fraction to round. The closest eligible species has no equally close rival.",
+      "action": "Check the ordinary pair in the calculator"
+    },
+    "special": {
+      "parents": ["Kitsun", "Astegon"],
+      "heading": "Special combination: check the exact pair",
+      "explanation": "For this pair, the special-combination record takes priority over the ordinary breeding-power calculation. Match both parent names to the same record and read its offspring. A difference from an average alone would not prove that a pair is special.",
+      "action": "Check the special pair in the calculator"
+    }
+  },
+  "evidence": {
+    "ordinaryRule": null,
+    "eligibility": null,
+    "specialTable": null,
+    "specialPriority": null
+  },
+  "versionNote": "Palworld 1.0 is the game version. PalCalc v1.22.0 is the edition of the source data, not a game patch. The calculator looks up recorded results, so its rule label alone does not establish how a recipe was classified.",
+  "mismatch": [
+    "Compare both full parent names and variant suffixes with the Pals in your Breeding Farm. Check any gender labels against the individual Pals, not the order of the input fields.",
+    "Check the game version, dataset and source revision shown with your result. A different patch needs its own evidence; these checks do not predict what changed in a later release.",
+    "If a parent is missing or unrecognized, choose both parents again from the suggestions and calculate a fresh result. Do not reuse an earlier offspring or substitute an estimated child."
+  ],
+  "links": {
+    "calculator": "/#calculator",
+    "basics": "/guide/breeding-basics/",
+    "sources": "/data-sources/"
+  }
+}
