@@ -3,7 +3,7 @@
   "path": "/breeding/1-0-checks/",
   "title": "Palworld 1.0 Breeding Calculator: Check Two Recipes",
   "description": "Compare an ordinary breeding pair with a special combination, check the recorded offspring and see which game and data versions the examples use.",
-  "introduction": "Check two eggs before you spend Cake. Compare an ordinary Kelpsea pairing with a special Shadowbeak recipe, then open either pair in the calculator with both parents selected.",
+  "introduction": "Check two eggs before you spend Cake. Compare an ordinary Kelpsea pairing with a special recipe that has just one recorded pair for a first hatch. Open either recipe in the calculator with both parents selected.",
   "inputs": {
     "parentA": "Parent 1",
     "parentB": "Parent 2",
@@ -42,9 +42,8 @@
       "action": "Check the ordinary pair in the calculator"
     },
     "special": {
-      "parents": ["Kitsun", "Astegon"],
       "heading": "Special combination: check the exact pair",
-      "explanation": "For this special Shadowbeak recipe, match Kitsun and Astegon on the same breeding record. A similar breeding power does not make a different Pal a substitute. If you need your first Shadowbeak, exclude any recipe that already requires one as a parent.",
+      "explanation": "Start with the offspring in Target → Parents. Skip any row that already needs that offspring as a parent. For this example, only one pair of different species remains. Match both names and their exact variants on the same row. A similar breeding power does not establish that another Pal is a substitute.",
       "action": "Check the special pair in the calculator"
     }
   },
@@ -57,11 +56,11 @@
       "mean": 2805
     },
     "special": {
-      "parents": ["Kitsun", "Astegon"],
-      "child": "Shadowbeak"
+      "targetNames": ["Shadowbeak", "Orserk", "Lyleen", "Faleris", "Frostallion Noct", "Relaxaurus Lux", "Suzaku Aqua", "Lyleen Noct"],
+      "firstPairCount": 1
     }
   },
-  "versionNote": "Palworld 1.0 is the game version. PalCalc v1.22.0 is the edition of the source data, not a game patch. Ordinary and special describe the two examples here. The calculator reads a combined table of recorded offspring, not a separate list of exceptions.",
+  "versionNote": "Palworld 1.0 is the game version. PalCalc v1.22.0 is the edition of the source data, not a game patch. Here, the ordinary example has several recorded routes to a first hatch. The special example has only one distinct pair that does not already require the offspring. This comparison describes the recorded recipes, not an exception flag in the data. The calculator reads a combined table of recorded offspring, not a separate list of exceptions.",
   "mismatch": [
     "Compare both full parent names and variant suffixes with the Pals in your Breeding Farm. Check any gender labels against the individual Pals, not the order of the input fields.",
     "Check the game version, dataset and source revision shown with your result. A different patch needs its own evidence; these checks do not predict what changed in a later release.",

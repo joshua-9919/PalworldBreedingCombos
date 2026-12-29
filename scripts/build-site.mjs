@@ -851,7 +851,9 @@ function recipeChecksPage(copy, evidence) {
       || recipe.lookup.verificationStatus !== "verified" || recipe.decoded.unit !== inputs.powerUnit
       || e(recipe.href) !== parentsUrl(parentA, parentB)
       || recipe.calculation.method !== "verified-pair-lookup"
-      || !Number.isSafeInteger(recipe.calculation.firstPairCount) || recipe.calculation.firstPairCount < 1) {
+      || !Number.isSafeInteger(recipe.calculation.firstPairCount)
+      || (kind === "ordinary" ? recipe.calculation.firstPairCount <= 1
+        : recipe.calculation.firstPairCount !== 1 || !copy.evidence.special.targetNames.includes(child.name))) {
       throw new Error(`BREEDING_1_0_RELEASE_BLOCKED: ${kind} result or calculator URL does not match the evidence`);
     }
     return `<section class="recipe-card" data-recipe="${kind}" aria-labelledby="${kind}-recipe">
@@ -897,6 +899,7 @@ function recipeChecksPage(copy, evidence) {
       <p>The separate ${citation(rankSample, "Palworld Tools sample")} <code>${e(rankSample.sourceId)}</code> confirms the two parent powers only. You can check the arithmetic in reverse: ${e(calculation.mean)} × 2 = ${e(powers.parentAPower + powers.parentBPower)} ${e(powers.unit)}.</p>
 
       <h2>${e(copy.checks.special.heading)}</h2>
+      <p>To hatch your first <strong>${e(special.lookup.child.name)}</strong>, use <strong>${e(specialParents)}</strong>.</p>
       <p>${e(copy.checks.special.explanation)}</p>
       <p>Look up <strong>${e(specialParents)}</strong> in the ${citation(sources.pairings, "PalCalc v1.22.0 Breeding table")}. Read the child from that exact row rather than choosing a species by its average power.</p>
       <div class="recipe-working">

@@ -145,9 +145,31 @@ function verifySamples(pair, sampleId) {
   return { sourceId: sampleId, url: sample.url, scope: 'parent breeding powers only' };
 }
 
-// These are the named example expectations already used by the guide and
-// its regression checks. They are not a reconstruction of PalCalc's rules.
-// Resolve the expected child by name before inspecting its reverse records.
+// Start from an editorial target, not an assumed parent pair from another
+// edition. Only a single non-circular, unrestricted launch record qualifies.
+// The forward lookup below must independently reproduce the named target.
+function selectSpecialFact(dataset, spec) {
+  requireFact(Array.isArray(spec?.targetNames) && spec.targetNames.length > 0
+    && spec.targetNames.every(validText) && spec.firstPairCount === 1,
+    'SPECIAL_EVIDENCE_MISSING: named targets and a single first pair required');
+  for (const name of spec.targetNames) {
+    const target = dataset.pals.find(pal => pal.name === name);
+    if (!target) continue;
+    const rows = dataset.combinations.filter(row => row.childId === target.id
+      && row.parentAId !== target.id && row.parentBId !== target.id && row.parentAId !== row.parentBId);
+    if (rows.length !== spec.firstPairCount) continue;
+    const [row] = rows;
+    if (row.parentAGender !== 'WILDCARD' || row.parentBGender !== 'WILDCARD') continue;
+    requireFact(row.verificationStatus === 'verified', `SPECIAL_UNVERIFIED: ${name}`);
+    const parents = [row.parentAId, row.parentBId].map(id =>
+      one(dataset.pals, pal => pal.id === id, `special parent ${id}`).name);
+    return { parents, child: name };
+  }
+  throw new Error('SPECIAL_PAIR_MISSING: no named target has one unrestricted first-hatch record in the pinned table');
+}
+
+// Resolve the expected child by name before checking the public reverse engine.
+// Neither lookup reconstructs a breeding formula or an exception index.
 function independentlyCheck(kind, pair, dataset, fact) {
   const { requiredInputs, decoded, lookup } = pair;
   const names = [requiredInputs.parentA.name, requiredInputs.parentB.name];
@@ -191,19 +213,20 @@ export function buildBreedingEvidence(dataset) {
   try {
     const content = json(contentPath);
     Object.assign(audit, verifyEdition(dataset, content));
+    requireFact(content.evidence?.dataset === launchPath, `EVIDENCE_PATH_MISMATCH: expected ${launchPath}`);
+    const pinned = json(launchPath);
+    requireFact(isDeepStrictEqual(dataset, pinned), `LAUNCH_DATA_MISMATCH: supplied records differ from ${launchPath}`);
+    const specialFact = selectSpecialFact(pinned, content.evidence.special);
     const ordinary = projectPair(dataset, content.checks?.ordinary?.parents);
-    const special = projectPair(dataset, content.checks?.special?.parents);
+    const special = projectPair(dataset, specialFact.parents);
     requireFact(pairKey(ordinary.lookup.parentAId, ordinary.lookup.parentBId) !== pairKey(special.lookup.parentAId, special.lookup.parentBId), 'DUPLICATE_CHECK: two distinct candidate pairs required');
     audit.rankSample = verifySamples(ordinary, content.checks.ordinary.rankSample);
     audit.observations = [ordinary, special];
-    requireFact(content.evidence?.dataset === launchPath, `EVIDENCE_PATH_MISMATCH: expected ${launchPath}`);
-    // The repository already contains the reviewed, normalized PalCalc tables.
-    // Compare the complete supplied dataset, including a separately delivered
-    // browser asset, with that pin rather than trusting metadata alone.
-    const pinned = json(launchPath);
-    requireFact(isDeepStrictEqual(dataset, pinned), `LAUNCH_DATA_MISMATCH: supplied records differ from ${launchPath}`);
     const verifiedOrdinary = independentlyCheck('ordinary', ordinary, pinned, content.evidence.ordinary);
-    const verifiedSpecial = independentlyCheck('special', special, pinned, content.evidence.special);
+    const verifiedSpecial = independentlyCheck('special', special, pinned, specialFact);
+    requireFact(verifiedOrdinary.calculation.firstPairCount > 1
+      && verifiedSpecial.calculation.firstPairCount === content.evidence.special.firstPairCount,
+      'RECIPE_CONTRAST_MISMATCH: expected multiple ordinary first pairs and one special first pair');
     requireFact(verifiedOrdinary.expected.id !== verifiedSpecial.expected.id, 'DUPLICATE_CHILD: the examples must produce different offspring');
     return {
       ok: true, publishable: true, manifest: audit.manifest, approval: audit.approval,
