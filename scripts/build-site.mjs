@@ -586,8 +586,8 @@ const guideBody = () => {
   );
 };
 
-// Only the evidence module can classify these recipes. Its diagnostic observations
-// are deliberately not a fallback for missing rule or original-table evidence.
+// Require the approved launch tables, pinned recipe expectations and rank
+// samples. Diagnostic observations alone cannot publish a recipe or a link.
 const checksPath = "/breeding/1-0-checks/";
 const checksEvidence = productionMode ? buildBreedingEvidence(dataset) : null;
 const publishChecks = checksEvidence?.ok === true && checksEvidence.publishable === true;
@@ -823,7 +823,7 @@ const pages = [
 ];
 
 function recipeChecksPage(copy, evidence) {
-  const { manifest, approval, sources, rules, recipes, rankSample } = evidence;
+  const { manifest, approval, sources, recipes, rankSample } = evidence;
   const { ordinary, special } = recipes;
   const { inputs, links } = copy;
   const e = escapeHtml;
@@ -850,7 +850,8 @@ function recipeChecksPage(copy, evidence) {
     if (recipe.kind !== kind || recipe.expected.id !== child.id
       || recipe.lookup.verificationStatus !== "verified" || recipe.decoded.unit !== inputs.powerUnit
       || e(recipe.href) !== parentsUrl(parentA, parentB)
-      || recipe.calculation.method !== (kind === "ordinary" ? "unique-nearest-eligible" : "original-special-record")) {
+      || recipe.calculation.method !== "verified-pair-lookup"
+      || !Number.isSafeInteger(recipe.calculation.firstPairCount) || recipe.calculation.firstPairCount < 1) {
       throw new Error(`BREEDING_1_0_RELEASE_BLOCKED: ${kind} result or calculator URL does not match the evidence`);
     }
     return `<section class="recipe-card" data-recipe="${kind}" aria-labelledby="${kind}-recipe">
@@ -868,8 +869,13 @@ function recipeChecksPage(copy, evidence) {
   const { parentA, parentB } = ordinary.requiredInputs;
   const powers = ordinary.decoded;
   const calculation = ordinary.calculation;
-  const record = special.calculation.record;
-  const exceptionArray = rules.specialTable.arrayPath.join(".") || "root array";
+  const firstPairCount = (recipe) => `${recipe.calculation.firstPairCount.toLocaleString("en-US")} distinct parent ${recipe.calculation.firstPairCount === 1 ? "pair" : "pairs"}`;
+  const specialParents = `${special.requiredInputs.parentA.name} + ${special.requiredInputs.parentB.name}`;
+  if (![powers.parentAPower, powers.parentBPower, powers.childPower, calculation.mean, calculation.distance].every((value) => Number.isSafeInteger(value) && value >= 0)
+    || calculation.unit !== inputs.powerUnit || calculation.mean !== (powers.parentAPower + powers.parentBPower) / 2
+    || calculation.distance !== Math.abs(powers.childPower - calculation.mean)) {
+    throw new Error("BREEDING_1_0_RELEASE_BLOCKED: incomplete or inconsistent breeding-power comparison");
+  }
   const body = prosePage(copy.title, copy.introduction,
     `<div class="recipe-checks">
       <p class="recipe-edition">Palworld ${e(manifest.gameVersion)} · PalCalc ${e(approval.release)} · <a href="#recipe-sources">Check the source tables</a></p>
@@ -881,23 +887,26 @@ function recipeChecksPage(copy, evidence) {
 
       <h2>${e(copy.checks.ordinary.heading)}</h2>
       <p>${e(copy.checks.ordinary.explanation)}</p>
-      <p>The ${citation(rules.specialTable, "original special-combination table")} has no entry for ${e(parentA.name)} and ${e(parentB.name)}. The roster gives ${e(parentA.name)} <strong>${e(powers.parentAPower)}</strong> and ${e(parentB.name)} <strong>${e(powers.parentBPower)}</strong> ${e(powers.unit)}.</p>
+      <p>Read <code>BreedingPower</code> in the ${citation(sources.roster, "PalCalc v1.22.0 Pals table")}. The roster gives ${e(parentA.name)} <strong>${e(powers.parentAPower)}</strong> and ${e(parentB.name)} <strong>${e(powers.parentBPower)}</strong> ${e(powers.unit)}.</p>
       <div class="recipe-working">
         <p><strong>Mean breeding power</strong></p>
         <p class="recipe-equation">(${e(powers.parentAPower)} + ${e(powers.parentBPower)}) ÷ 2 = ${e(calculation.mean)} ${e(calculation.unit)}</p>
         <p>${e(ordinary.lookup.child.name)} has ${e(powers.childPower)} ${e(powers.unit)}. Its distance from the mean is ${e(calculation.distance)} ${e(calculation.unit)}.</p>
       </div>
-      <p>Using the ${citation(rules.ordinaryRule, "ordinary breeding-power formula")}, we compared the mean with the original roster before checking the recorded offspring. <strong>${e(ordinary.lookup.child.name)}</strong> was the unique closest match. Its roster entry meets the ${citation(rules.eligibility, "offspring eligibility rule")} with <code>${e(calculation.eligibleField)} = ${e(calculation.eligibleValue)}</code>.</p>
-      <p>The separate Palworld Tools sample <code>${e(rankSample.sourceId)}</code> confirms the two parent powers only. The calculated match agrees with both the original breeding table and the calculator’s dataset. This example does not establish how a fractional mean or a tie should be resolved.</p>
+      <p>The ${citation(sources.pairings, "PalCalc v1.22.0 Breeding table")} records <strong>${e(label(ordinary))}</strong>. The mean is a check on the roster values, not a prediction of the child. It does not tell you which species are eligible or how the game breaks ties.</p>
+      <p>The separate ${citation(rankSample, "Palworld Tools sample")} <code>${e(rankSample.sourceId)}</code> confirms the two parent powers only. You can check the arithmetic in reverse: ${e(calculation.mean)} × 2 = ${e(powers.parentAPower + powers.parentBPower)} ${e(powers.unit)}.</p>
 
       <h2>${e(copy.checks.special.heading)}</h2>
       <p>${e(copy.checks.special.explanation)}</p>
-      <p>Look up <strong>${e(special.requiredInputs.parentA.name)} + ${e(special.requiredInputs.parentB.name)}</strong> in the ${citation(rules.specialTable, "original special-combination table")}. In <code>${e(exceptionArray)}</code>, the record at zero-based index <code>${e(record.index)}</code> uses these internal names:</p>
+      <p>Look up <strong>${e(specialParents)}</strong> in the ${citation(sources.pairings, "PalCalc v1.22.0 Breeding table")}. Read the child from that exact row rather than choosing a species by its average power.</p>
       <div class="recipe-working">
-        <p class="recipe-equation"><code>${e(record.parentA)} + ${e(record.parentB)} → ${e(record.child)}</code></p>
-        <p>Both gender fields are <code>WILDCARD</code>. The child’s roster name is <strong>${e(special.lookup.child.name)}</strong>.</p>
+        <p class="recipe-equation">${e(label(special))}</p>
+        <p>Both gender fields are <code>WILDCARD</code>. Either species can be the male, provided the other is female.</p>
       </div>
-      <p>The ${citation(rules.specialPriority, "special-combination priority rule")} tells you to use this entry instead of averaging the parents’ powers. We checked its child separately against the original breeding table and the site’s recorded result. The two agree.</p>
+      <h3>How many pairs can give you your first egg?</h3>
+      <p>For a first ${e(ordinary.lookup.child.name)}, the table lists <strong>${e(firstPairCount(ordinary))}</strong>. For a first ${e(special.lookup.child.name)}, it lists <strong>${e(firstPairCount(special))}</strong>.</p>
+      <p>These counts include different-species pairs that do not already need the offspring as a parent. Reversing the parents does not add another pair. To repeat the check, choose <strong>Target → Parents</strong>, enter the offspring and expand the full list. Match both parents on one row and check any gender labels.</p>
+      <p>The combined table confirms the exact offspring. It does not identify every exception or establish a priority rule for unlisted pairs. Do not use the power calculation above to fill a gap in the table.</p>
 
       <h2 id="recipe-sources">Which version and tables are these checks based on?</h2>
       <p>${e(copy.versionNote)}</p>
@@ -913,7 +922,7 @@ function recipeChecksPage(copy, evidence) {
         <div><dt>Verification</dt><dd>${e(manifest.verificationStatus)}</dd></div>
       </dl>
       <details><summary>Source revision and checksums</summary><p><code>${e(manifest.sourceRevision)}</code></p></details>
-      <p>These are independent checks against source records, not reports of eggs hatched in-game. See <a href="${e(links.sources)}">Data Sources and Version History</a> for the review scope and known gaps.</p>
+      <p>Both examples were checked against the approved records in the calculator’s dataset in both directions. The reverse lookup uses the same data, not a second source. These checks are not reports of eggs hatched in-game. See <a href="${e(links.sources)}">Data Sources and Version History</a> for the review scope and known gaps.</p>
 
       <h2>What if your egg or another calculator gives a different result?</h2>
       <ol class="breeding-steps">${copy.mismatch.map((step) => `<li>${e(step)}</li>`).join("")}</ol>
