@@ -4,6 +4,7 @@ import { runInNewContext } from "node:vm";
 import { analyticsTags } from "../src/site-settings.js";
 import { findShortestChain } from "../src/chain-engine.js";
 import { buildParentPairs } from "../src/pair-engine.js";
+import { loadBreedingEvidence } from "./breeding-1-0-evidence.mjs";
 
 const root = resolve(process.argv[2] || "dist");
 const errors = [];
@@ -107,10 +108,15 @@ for (const required of ["robots.txt", "sitemap.xml", "_redirects", "404.html", "
 if (!redirects.includes("Cloudflare Bulk Redirects") || !redirects.includes("does not support domain-level matching")) errors.push("Cloudflare host redirect handoff missing");
 
 const anubisPath = "/breeding/anubis/";
+const checksPath = "/breeding/1-0-checks/";
 const interactiveRoutes = ["/", "/combos/", "/chain/"];
 const staticRoutes = ["/palcalc/", "/how-to-use/", "/guide/", "/guide/breeding-basics/", "/data-sources/", "/about/", "/contact/", "/privacy/", "/terms/", "/disclaimer/", "/guide/breeding-formula/"];
-if (pages.get("/")?.html.includes('data-build="production"')) staticRoutes.push(anubisPath);
-else if (pages.has(anubisPath)) errors.push(`${anubisPath}: unapproved preview data must not generate this guide`);
+if (pages.get("/")?.html.includes('data-build="production"')) staticRoutes.push(anubisPath, checksPath);
+else {
+  for (const route of [anubisPath, checksPath]) {
+    if (pages.has(route)) errors.push(`${route}: unapproved preview data must not generate this guide`);
+  }
+}
 for (const route of [...interactiveRoutes, ...staticRoutes]) {
   const page = pages.get(route);
   if (!page) { errors.push(`missing generated route ${route}`); continue; }
@@ -262,6 +268,8 @@ if (production) {
   requiredLinks.get("/").push(anubisPath);
   requiredLinks.get("/combos/").push(anubisPath);
   requiredLinks.set(anubisPath, ["/", ...guides, "/data-sources/"]);
+  requiredLinks.get("/palcalc/").push(checksPath);
+  requiredLinks.set(checksPath, ["/", ...guides, "/data-sources/"]);
 }
 function linkProblem(links, destination, unique = false) {
   const matches = links.filter((href) => href.split("#")[0] === destination);
@@ -307,6 +315,169 @@ for (const route of ["/", "/guide/", "/chain/", "/combos/", ...guides]) {
   if (!visible.length || JSON.stringify(visible) !== JSON.stringify(structured)) errors.push(`${route}: visible FAQ and FAQPage differ`);
 }
 if (sitemapLocations.some((url) => new URL(url, origin).search || new URL(url, origin).hash)) errors.push("sitemap must not include calculator selection URLs");
+
+// Only the reviewed PalCalc article may introduce this page. Count links in
+// shared chrome too, but require the one allowed entry in editorial content.
+for (const [route, page] of pages) {
+  const entries = bodyLinks(page.html).filter((href) => {
+    const url = new URL(href, origin);
+    return url.origin === origin && url.pathname === checksPath;
+  });
+  const expected = production && route === "/palcalc/" ? 1 : 0;
+  if (entries.length !== expected || entries.some((href) => href !== checksPath)
+    || (expected && page.links.filter((href) => href === checksPath).length !== 1)) {
+    errors.push(`${route}: expected ${expected} clean contextual entry to ${checksPath}; no shared or frozen-page shortcuts`);
+  }
+}
+
+function checkRecipeEvidence(page, evidence, delivered, specialSpec) {
+  const expect = (condition, message) => { if (!condition) errors.push(`${checksPath}: ${message}`); };
+  const canonical = `${origin}${checksPath}`;
+  expect(sitemapLocations.filter((url) => url === canonical).length === 1, "expected exactly one production sitemap entry");
+  // Re-read the delivered dataset and compare it with the repository pin.
+  // Do not present the combined lookup as a separate exception index.
+  if (evidence.ok !== true || evidence.publishable !== true) {
+    errors.push(`${checksPath}: independent recipe verification blocked: ${evidence.diagnostics.join("; ")}`);
+  }
+  if (!page) return; // Missing static route is already a release failure.
+  const { html, main, links } = page;
+  expect(html.includes('<html lang="en" data-build="production"') && page.canonical === canonical
+    && page.ogUrl === canonical && page.robots === "index,follow", "expected an English, indexable production page with self-canonical and og:url");
+  expect(page.title === page.h1 && /Palworld 1\.0 Breeding Calculator/i.test(page.h1) && !!page.description,
+    "missing calculator topic, title, H1 or description");
+  expect(links.includes("/#calculator") && links.includes("#recipe-sources") && main.includes('id="recipe-sources"'),
+    "missing clean calculator or source-section link");
+  const prose = (source) => text(source.replace(/<\/?(?:strong|code|a)\b[^>]*>/gi, "")).replace(/&quot;/g, '"');
+  const copy = prose(main);
+  requireTopics(checksPath, copy, [/Required inputs: Choose both parents/i, /Decoded values: Breeding powers come from the roster/i,
+    /Paldeck numbers identify species and variants/i, /one male and one female/i, /not a game patch/i,
+    /variant suffixes/i, /different patch needs its own evidence/i, /missing or unrecognized/i, /do not reuse an earlier offspring/i]);
+  if (evidence.ok !== true || evidence.publishable !== true) return;
+
+  const { manifest, approval, sources, recipes, rankSample } = evidence;
+  const { ordinary, special } = recipes;
+  const versions = text(main.match(/<dl class="recipe-versions">([\s\S]*?)<\/dl>/)?.[1]);
+  expect(versions === `Game version Palworld ${manifest.gameVersion} Dataset ${manifest.datasetVersion} Generated ${new Date(manifest.generatedAt).toISOString().slice(0, 10)} Verification ${manifest.verificationStatus}`
+    && copy.includes(`Palworld ${manifest.gameVersion} · PalCalc ${approval.release} ·`)
+    && copy.includes(`PalCalc ${approval.release}, commit ${approval.commit}, for Palworld ${manifest.gameVersion}.`)
+    && copy.includes(manifest.sourceRevision), "edition, generated date, verification status, commit or source revision mismatch");
+  const sections = main.split(/<h2\b[^>]*>/i);
+  const section = (heading) => sections.find((part) => part.startsWith(`${heading}</h2>`)) || "";
+  const normal = section("Ordinary pair: check the breeding powers");
+  const exception = section("Special combination: check the exact pair");
+  const references = section("Which version and tables are these checks based on?");
+  const citation = (part, source, label) => expect(part.includes(`<a href="${source.url}">${label}</a>`),
+    `missing or misattributed primary citation: ${label} (${source.url})`);
+  for (const source of [sources.roster, sources.pairings]) {
+    citation(references, source, `${source.path} — ${source.table} table`);
+  }
+  citation(normal, sources.roster, "PalCalc v1.22.0 Pals table");
+  citation(normal, sources.pairings, "PalCalc v1.22.0 Breeding table");
+  citation(normal, rankSample, "Palworld Tools sample");
+  citation(exception, sources.pairings, "PalCalc v1.22.0 Breeding table");
+  expect(!/original special-combination table|unique closest match|offspring eligibility rule|special-combination priority rule/i.test(copy),
+    "unsubstantiated upstream rule or exception-index claim");
+  requireTopics(`${checksPath} primary tables`, prose(references), [/InternalName/, /BreedingPower/, /ChildInternalName/]);
+
+  const cards = [...main.matchAll(/<section\b[^>]*\sdata-recipe="([^"]+)"[^>]*>([\s\S]*?)<\/section>/g)];
+  const forward = links.filter((href) => {
+    const url = new URL(href, origin);
+    return url.pathname === "/" && !!url.search;
+  });
+  expect(cards.length === 2 && forward.length === 2 && (main.match(/\sdata-recipe-forward=/g) || []).length === 2,
+    "expected exactly two classified cards and two prefilled calculator links");
+  const names = [];
+  for (const [index, kind] of ["ordinary", "special"].entries()) {
+    const recipe = recipes[kind];
+    const { parentA: a, parentB: b } = recipe.requiredInputs;
+    const child = recipe.lookup.child;
+    const name = `${a.name} + ${b.name} → ${child.name}`;
+    names.push(name);
+    const card = cards[index]?.[2] || "";
+    const heading = kind === "ordinary" ? "Ordinary pair" : "Special combination";
+    const pinnedExample = kind === "ordinary" ? name === "Lamball + Nitewing → Kelpsea"
+      : specialSpec.firstPairCount === 1 && specialSpec.targetNames.includes(child.name);
+    expect(pinnedExample && recipe.kind === kind && recipe.calculation.method === "verified-pair-lookup" && recipe.expected.id === child.id
+      && recipe.lookup.verificationStatus === "verified" && cards[index]?.[1] === kind
+      && text(card.match(/<h2\b[^>]*>([\s\S]*?)<\/h2>/)?.[1]) === heading,
+      `${kind}: classification, independent child or heading mismatch`);
+    expect(text(card.match(/<p class="recipe-outcome">([\s\S]*?)<\/p>/)?.[1]) === name
+      && text(card.match(/<dl class="recipe-identities">([\s\S]*?)<\/dl>/)?.[1]) === `Parent 1 ${a.name} · #${a.paldexNo} Parent 2 ${b.name} · #${b.paldexNo} Expected offspring ${child.name} · #${child.paldexNo}`,
+      `${kind}: expected exact parent variants and offspring ${name}`);
+    const href = `/?${new URLSearchParams({ mode: "parents", parentA: a.slug, parentB: b.slug })}#calculator`;
+    const cardLinks = bodyLinks(card);
+    expect(recipe.href === href && forward[index] === href && cardLinks.length === 1 && cardLinks[0] === href
+      && card.includes(`data-recipe-forward="${kind}"`) && text(card).includes(`Check the ${kind} pair in the calculator`),
+      `${kind}: expected one exact prefill ${href}`);
+  }
+  expect(ordinary.expected.id !== special.expected.id, "the two replacement checks require distinct offspring");
+  const { parentA: a, parentB: b } = ordinary.requiredInputs;
+  const { parentAPower: x, parentBPower: y, childPower, unit } = ordinary.decoded;
+  const calc = ordinary.calculation;
+  const normalCopy = prose(normal);
+  const equation = (part) => text(part.match(/<p class="recipe-equation">([\s\S]*?)<\/p>/)?.[1]);
+  expect(unit === "breeding-power points" && calc.unit === unit && x === 3050 && y === 2560 && calc.mean === 2805
+    && Number.isSafeInteger(childPower) && childPower >= 0 && 2 * calc.mean === x + y
+    && Math.abs(childPower - calc.mean) === calc.distance
+    && normalCopy.includes(`The roster gives ${a.name} ${x} and ${b.name} ${y} ${unit}.`)
+    && equation(normal) === `(${x} + ${y}) ÷ 2 = ${calc.mean} ${unit}`
+    && normalCopy.includes(`${ordinary.lookup.child.name} has ${childPower} ${unit}. Its distance from the mean is ${calc.distance} ${unit}.`)
+    && normalCopy.includes(`${calc.mean} × 2 = ${x + y} ${unit}.`)
+    && normalCopy.includes(`${rankSample.sourceId} confirms the two parent powers only.`)
+    && normalCopy.includes("not a prediction of the child") && normalCopy.includes(names[0]),
+    "ordinary: incorrect recorded offspring, sampled powers, units, arithmetic or cross-check scope");
+  const specialCopy = prose(exception);
+  expect(special.lookup.parentAGender === "WILDCARD" && special.lookup.parentBGender === "WILDCARD"
+    && specialCopy.includes(`Look up ${special.requiredInputs.parentA.name} + ${special.requiredInputs.parentB.name} in the PalCalc v1.22.0 Breeding table.`)
+    && equation(exception) === names[1] && specialCopy.includes("Both gender fields are WILDCARD.")
+    && specialCopy.includes("rather than choosing a species by its average power")
+    && specialCopy.includes("does not identify every exception"),
+    "special: expected exact recorded pair, gender conditions and lookup boundary");
+  // Independently count distinct non-circular pairs from the delivered rows,
+  // without using the reverse engine or its synthetic same-species shortcut.
+  for (const recipe of [ordinary, special]) {
+    const target = recipe.expected.id;
+    const firstRows = delivered.combinations.filter((row) => row.childId === target
+      && row.parentAId !== target && row.parentBId !== target && row.parentAId !== row.parentBId);
+    const firstPairs = new Set(firstRows.map((row) => [row.parentAId, row.parentBId].sort().join(":")));
+    const count = firstPairs.size;
+    if (recipe.kind === "special") {
+      const { parentA, parentB } = recipe.requiredInputs;
+      const row = firstRows[0];
+      expect(firstRows.length === 1 && row.parentAId === parentA.id && row.parentBId === parentB.id
+        && row.verificationStatus === "verified" && row.parentAGender === "WILDCARD" && row.parentBGender === "WILDCARD"
+        && specialCopy.includes(`To hatch your first ${recipe.expected.name}, use ${parentA.name} + ${parentB.name}.`),
+        "special: expected the sole verified first-hatch record and its exact parents");
+    } else {
+      expect(count > 1, "ordinary: expected multiple distinct first-hatch pairs");
+    }
+    const label = `${count.toLocaleString("en-US")} distinct parent ${count === 1 ? "pair" : "pairs"}`;
+    const prefix = recipe.kind === "ordinary" ? "the table lists" : "it lists";
+    expect(count > 0 && recipe.calculation.firstPairCount === count
+      && specialCopy.includes(`For a first ${recipe.expected.name}, ${prefix} ${label}.`),
+      `${recipe.kind}: first-egg pair count differs from the delivered table`);
+  }
+  const graph = [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)]
+    .flatMap((match) => { try { return JSON.parse(match[1])["@graph"] || []; } catch { return []; } });
+  const lists = graph.filter((item) => item["@type"] === "ItemList");
+  const items = lists[0]?.itemListElement;
+  expect(graph.some((item) => item["@type"] === "Article" && item.mainEntityOfPage === canonical)
+    && lists.length === 1 && Array.isArray(items) && items.length === 2
+    && names.every((name, index) => items[index]?.position === index + 1 && items[index]?.name === name),
+    "structured recipe list must match both independently checked outcomes");
+}
+
+if (production) {
+  const robots = await readFile(join(root, "robots.txt"), "utf8");
+  if (!/^User-agent:\s*\*\s*$/im.test(robots) || !/^Allow:\s*\/\s*$/im.test(robots)
+    || /^Disallow:[ \t]*\//im.test(robots) || !robots.includes(`Sitemap: ${origin}/sitemap.xml`)) {
+    errors.push(`${checksPath}: production robots.txt must allow crawling and identify the sitemap`);
+  }
+  const deliveredPath = join(root, "assets/dataset.json");
+  const delivered = JSON.parse(await readFile(deliveredPath, "utf8"));
+  const recipeCopy = JSON.parse(await readFile(new URL("../content/breeding-1-0-checks.json", import.meta.url), "utf8"));
+  checkRecipeEvidence(pages.get(checksPath), loadBreedingEvidence(deliveredPath), delivered, recipeCopy.evidence.special);
+}
 
 // Negative control: remove only the article link, leaving the real shared
 // navigation and footer intact. Never modify the generated files on disk.
@@ -611,4 +782,8 @@ if (errors.length) {
   process.exit(1);
 }
 
-console.log(JSON.stringify({ status: "pass", htmlFiles: htmlFiles.length }, null, 2));
+console.log(JSON.stringify({
+  status: production ? "pass" : "preview-only",
+  htmlFiles: htmlFiles.length,
+  breedingChecks: production ? "verified against approved launch records and sampled powers" : "not run: preview data cannot establish production recipe evidence"
+}, null, 2));

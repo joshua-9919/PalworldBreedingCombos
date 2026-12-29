@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 1,
+  "path": "/breeding/1-0-checks/",
+  "title": "Palworld 1.0 Breeding Calculator: Check Two Recipes",
+  "description": "Compare an ordinary breeding pair with a special combination, check the recorded offspring and see which game and data versions the examples use.",
+  "introduction": "Check two eggs before you spend Cake. Compare an ordinary Kelpsea pairing with a special recipe that has just one recorded pair for a first hatch. Open either recipe in the calculator with both parents selected.",
+  "inputs": {
+    "parentA": "Parent 1",
+    "parentB": "Parent 2",
+    "help": "Choose both parents, including their exact variants. You do not enter a breeding power, a Paldeck number as a quantity or an expected child.",
+    "decoded": "Breeding powers come from the roster. Paldeck numbers identify species and variants; they are not breeding powers.",
+    "powerUnit": "breeding-power points"
+  },
+  "edition": {
+    "gameVersion": "1.0",
+    "datasetVersion": "palcalc-v28-v1.22.0-owner-approved-20261004",
+    "release": "v1.22.0",
+    "commit": "8566b9addf72e62bc424c59293afd97eacb038ec",
+    "approval": "data/approvals/owner-dataset-update-2026-10-04.json",
+    "ledger": "data/source-ledger/palcalc-v1.22.0.candidate.json"
+  },
+  "sources": {
+    "roster": {
+      "sourceId": "palcalc-db-v1-22-0",
+      "path": "PalCalc.Model/db.json",
+      "table": "Pals",
+      "fields": ["InternalName", "Name", "Id.PalDexNo", "Id.IsVariant", "BreedingPower"]
+    },
+    "pairings": {
+      "sourceId": "palcalc-breeding-v1-22-0",
+      "path": "PalCalc.Model/breeding.json",
+      "table": "Breeding",
+      "fields": ["Parent1InternalName", "Parent1Gender", "Parent2InternalName", "Parent2Gender", "ChildInternalName"]
+    }
+  },
+  "checks": {
+    "ordinary": {
+      "parents": ["Lamball", "Nitewing"],
+      "rankSample": "palworld-tools-build-24088745",
+      "heading": "Ordinary pair: check the breeding powers",
+      "explanation": "Lamball and Nitewing are one way to hatch Kelpsea. You can check their average breeding power separately from the recorded offspring. Add the two roster values and divide by two. This example has a whole-number average, so no rounding is needed.",
+      "action": "Check the ordinary pair in the calculator"
+    },
+    "special": {
+      "heading": "Special combination: check the exact pair",
+      "explanation": "Start with the offspring in Target → Parents. Skip any row that already needs that offspring as a parent. For this example, only one pair of different species remains. Match both names and their exact variants on the same row. A similar breeding power does not establish that another Pal is a substitute.",
+      "action": "Check the special pair in the calculator"
+    }
+  },
+  "evidence": {
+    "dataset": "data/launch/dataset.json",
+    "ordinary": {
+      "parents": ["Lamball", "Nitewing"],
+      "child": "Kelpsea",
+      "parentPowers": [3050, 2560],
+      "mean": 2805
+    },
+    "special": {
+      "targetNames": ["Shadowbeak", "Orserk", "Lyleen", "Faleris", "Frostallion Noct", "Relaxaurus Lux", "Suzaku Aqua", "Lyleen Noct"],
+      "firstPairCount": 1
+    }
+  },
+  "versionNote": "Palworld 1.0 is the game version. PalCalc v1.22.0 is the edition of the source data, not a game patch. Here, the ordinary example has several recorded routes to a first hatch. The special example has only one distinct pair that does not already require the offspring. This comparison describes the recorded recipes, not an exception flag in the data. The calculator reads a combined table of recorded offspring, not a separate list of exceptions.",
+  "mismatch": [
+    "Compare both full parent names and variant suffixes with the Pals in your Breeding Farm. Check any gender labels against the individual Pals, not the order of the input fields.",
+    "Check the game version, dataset and source revision shown with your result. A different patch needs its own evidence; these checks do not predict what changed in a later release.",
+    "If a parent is missing or unrecognized, choose both parents again from the suggestions and calculate a fresh result. Do not reuse an earlier offspring or substitute an estimated child."
+  ],
+  "links": {
+    "calculator": "/#calculator",
+    "basics": "/guide/breeding-basics/",
+    "sources": "/data-sources/"
+  }
+}
