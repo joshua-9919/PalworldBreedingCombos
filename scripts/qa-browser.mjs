@@ -3,7 +3,7 @@ import { dirname, resolve } from "node:path";
 import assert from "node:assert/strict";
 import { buildBreedingEvidence } from "./breeding-1-0-evidence.mjs";
 
-const [debugOrigin = "http://127.0.0.1:9223", siteOrigin = "http://127.0.0.1:4173", datasetPath = "/tmp/pbc-launch-candidate.json", screenshotPath = "orchestrator/evidence/qa/candidate-mobile.png"] = process.argv.slice(2);
+const [debugOrigin = "http://127.0.0.1:9223", siteOrigin = "http://127.0.0.1:4173", datasetPath = resolve(import.meta.dirname, "../dist/assets/dataset.json"), screenshotPath = "orchestrator/evidence/qa/candidate-mobile.png"] = process.argv.slice(2);
 const dataset = JSON.parse(await readFile(resolve(datasetPath), "utf8").catch((error) => {
   throw new Error(`Browser QA requires the matching generated dataset at ${resolve(datasetPath)}: ${error.message}`);
 }));

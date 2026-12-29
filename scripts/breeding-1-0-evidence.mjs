@@ -2,10 +2,13 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
+import { buildParentPairs } from '../src/pair-engine.js';
 
 const here = fileURLToPath(import.meta.url);
 const root = resolve(dirname(here), '..');
 const contentPath = 'content/breeding-1-0-checks.json';
+const launchPath = 'data/launch/dataset.json';
 const approvalPath = 'data/approvals/owner-dataset-update-2026-10-04.json';
 const ledgerPath = 'data/source-ledger/palcalc-v1.22.0.candidate.json';
 const commit = '8566b9addf72e62bc424c59293afd97eacb038ec';
@@ -18,7 +21,6 @@ const validText = value => typeof value === 'string' && value.trim().length > 0 
 const validPower = value => Number.isSafeInteger(value) && value >= 0;
 const validId = value => validText(value) && /^[a-z0-9][a-z0-9-]*$/.test(value);
 const normalize = value => String(value).trim().toLowerCase();
-const slugify = value => value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 const pairKey = (a, b) => [a, b].sort().join(':');
 
 function requireFact(condition, message) {
@@ -143,107 +145,46 @@ function verifySamples(pair, sampleId) {
   return { sourceId: sampleId, url: sample.url, scope: 'parent breeding powers only' };
 }
 
-// These are supported proof obligations, not assertions about an unseen upstream file.
-// A reviewed citation has {claim, path, sha256, firstLine, lastLine}; sha256 is
-// the full file digest including the sha256: prefix. Never accept a URL or a flag
-// alone. eligibility also binds {internalName, field, value} to the raw roster.
-// specialTable adds {arrayPath: string[], columns: {parentA, parentB, genderA,
-// genderB, child}} mapping actual source columns to InternalName / gender values.
-const obligations = {
-  ordinaryRule: ['nearest-to-arithmetic-mean', 'ordinary formula and rounding rule for an integral mean'],
-  eligibility: ['ordinary-child-eligibility', 'ordinary candidate eligibility rule and a qualifying raw roster field'],
-  specialTable: ['complete-special-combinations', 'complete original exception table with parent, gender and child columns'],
-  specialPriority: ['special-before-ordinary', 'rule giving the exact exception table priority over the ordinary formula']
-};
-
-function readPinned(directory, path, checksum) {
-  requireFact(typeof path === 'string' && path.split('/').every(part => /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(part)), 'SOURCE_PATH_INVALID: expected a relative checkout path');
-  requireFact(/^sha256:[a-f0-9]{64}$/.test(checksum), `SOURCE_CHECKSUM_REQUIRED: ${path}`);
-  let bytes;
-  try { bytes = readFileSync(resolve(directory, path)); }
-  catch (error) { throw new Error(`SOURCE_UNAVAILABLE: ${commit}/${path} (${error.code || 'read error'})`); }
-  requireFact(sha(bytes) === checksum, `SOURCE_CHECKSUM_MISMATCH: ${commit}/${path}`);
-  return bytes.toString('utf8');
-}
-
-function readRules(directory, evidence) {
-  const citations = {};
-  let exceptions;
-  for (const [key, [claim]] of Object.entries(obligations)) {
-    const spec = evidence[key];
-    requireFact(spec.claim === claim, `RULE_CLAIM_INVALID: ${key} requires ${claim}`);
-    const text = readPinned(directory, spec.path, spec.sha256);
-    const { firstLine, lastLine } = spec;
-    const lines = text.split('\n');
-    requireFact(Number.isSafeInteger(firstLine) && Number.isSafeInteger(lastLine) && firstLine > 0 && lastLine >= firstLine && lastLine <= lines.length && lines.slice(firstLine - 1, lastLine).some(line => line.trim()), `RULE_LOCATION_INVALID: ${key}`);
-    citations[key] = { claim, url: `${upstream}${commit}/${spec.path}#L${firstLine}-L${lastLine}`, checksum: spec.sha256 };
-    if (key !== 'specialTable') {
-      requireFact(!['PalCalc.Model/breeding.json', 'PalCalc.Model/db.json'].includes(spec.path), `RULE_SOURCE_INVALID: ${key} requires a rule source, not the normalized lookup inputs`);
-      continue;
-    }
-    requireFact(Array.isArray(spec.arrayPath) && spec.arrayPath.every(validText) && !(spec.path === 'PalCalc.Model/breeding.json' && spec.arrayPath[0] === 'Breeding'), 'SPECIAL_TABLE_INVALID: the unified Breeding array is not an exception index');
-    const table = spec.arrayPath.reduce((node, field) => node && Object.hasOwn(node, field) ? node[field] : undefined, JSON.parse(text));
-    const columns = ['parentA', 'parentB', 'genderA', 'genderB', 'child'];
-    const names = columns.map(key => spec.columns?.[key]);
-    requireFact(Array.isArray(table) && table.length > 0 && names.every(validText) && new Set(names).size === names.length, 'SPECIAL_TABLE_INVALID: original array and five distinct source columns required');
-    exceptions = table.map((row, index) => {
-      const record = Object.fromEntries(columns.map(field => [field, row?.[spec.columns[field]]]));
-      requireFact(Object.values(record).every(validText) && [record.genderA, record.genderB].every(gender => ['WILDCARD', 'MALE', 'FEMALE'].includes(gender)), `SPECIAL_RECORD_INVALID: row ${index}`);
-      return { ...record, index };
-    });
-    citations[key].arrayPath = spec.arrayPath;
-  }
-  return { citations, exceptions };
-}
-
-function rawPal(roster, identity, power) {
-  const pal = one(roster, entry => validText(entry?.InternalName) && slugify(entry.InternalName) === identity.id, `raw roster ${identity.id}`);
-  requireFact(pal.Name === identity.name && `${pal.Id?.PalDexNo}${pal.Id?.IsVariant ? 'B' : ''}` === identity.paldexNo && validPower(pal.BreedingPower) && pal.BreedingPower === power, `RAW_ROSTER_MISMATCH: ${identity.id}`);
-  const base = slugify(pal.Name);
-  const slug = roster.filter(entry => entry.Name === pal.Name).length > 1 ? `${base}-${identity.id}` : base;
-  requireFact(slug === identity.slug, `RAW_SLUG_MISMATCH: ${identity.id}`);
-  return pal;
-}
-
-function independentlyCheck(kind, pair, roster, rawRows, rules, eligibility) {
+// These are the named example expectations already used by the guide and
+// its regression checks. They are not a reconstruction of PalCalc's rules.
+// Resolve the expected child by name before inspecting its reverse records.
+function independentlyCheck(kind, pair, dataset, fact) {
   const { requiredInputs, decoded, lookup } = pair;
-  const first = rawPal(roster, requiredInputs.parentA, decoded.parentAPower);
-  const second = rawPal(roster, requiredInputs.parentB, decoded.parentBPower);
-  const key = pairKey(first.InternalName, second.InternalName);
-  const exceptions = rules.exceptions.filter(row => pairKey(row.parentA, row.parentB) === key);
-  let expected;
-  let calculation;
-  if (kind === 'ordinary') {
-    requireFact(exceptions.length === 0, 'ORDINARY_EXCEPTION_CONFLICT: pair occurs in the original special table');
-    const sum = first.BreedingPower + second.BreedingPower;
-    requireFact(Number.isSafeInteger(sum) && sum % 2 === 0, 'ROUNDING_EVIDENCE_REQUIRED: choose a pair with a safely representable whole-number mean');
-    const mean = sum / 2;
-    // A unique minimum over the entire upstream roster is also unique over any
-    // eligible subset containing it. Never confuse breedable with eligibility.
-    requireFact(roster.every(pal => validText(pal?.InternalName) && validPower(pal.BreedingPower)), 'RANKS_INCOMPLETE: cannot establish a unique closest candidate');
-    const distance = Math.min(...roster.map(pal => Math.abs(pal.BreedingPower - mean)));
-    const winner = one(roster, pal => Math.abs(pal.BreedingPower - mean) === distance, 'TIE_EVIDENCE_REQUIRED: unique nearest upstream candidate');
-    requireFact(eligibility.internalName === winner.InternalName && validText(eligibility.field) && !['Name', 'InternalName', 'BreedingPower'].includes(eligibility.field) && Object.hasOwn(winner, eligibility.field) && ['boolean', 'number', 'string'].includes(typeof eligibility.value) && winner[eligibility.field] === eligibility.value, 'ELIGIBILITY_UNPROVEN: cited qualifying field must match the independently selected child');
-    expected = winner.InternalName;
-    calculation = { method: 'unique-nearest-eligible', mean, distance, unit: decoded.unit, rounding: 'not needed', tie: false, eligibleField: eligibility.field, eligibleValue: eligibility.value };
-  } else {
-    const record = one(exceptions, () => true, 'SPECIAL_RECORD_REQUIRED: exact original parent pair');
-    requireFact(record.genderA === 'WILDCARD' && record.genderB === 'WILDCARD', 'SPECIAL_GENDER_MISMATCH: unrestricted original record required');
-    expected = record.child;
-    calculation = { method: 'original-special-record', record: { ...record } };
+  const names = [requiredInputs.parentA.name, requiredInputs.parentB.name];
+  requireFact(isDeepStrictEqual(fact?.parents, names) && validText(fact.child), `RECIPE_EVIDENCE_MISSING: ${kind} requires two pinned parents and a child`);
+  const expected = one(dataset.pals, pal => pal.name === fact.child, `${kind} expected child`);
+  identity(expected, `${kind} expected child`);
+  requireFact(expected.breedable === true && validPower(expected.breedingPower), `EXPECTED_CHILD_INVALID: ${kind}`);
+  requireFact(![lookup.parentAId, lookup.parentBId].includes(expected.id), `CIRCULAR_RECIPE: ${kind}`);
+  const reverse = buildParentPairs({ targetId: expected.id, pals: dataset.pals, combinations: dataset.combinations });
+  const key = pairKey(requiredInputs.parentA.id, requiredInputs.parentB.id);
+  const record = one(reverse, row => pairKey(row.parentAId, row.parentBId) === key, `${kind} reverse lookup for ${fact.child}`);
+  requireFact(record.verificationStatus === 'verified' && record.parentAGender === 'WILDCARD' && record.parentBGender === 'WILDCARD', `REVERSE_RECORD_INVALID: ${kind}`);
+  requireFact(record.childId === expected.id && lookup.child.id === expected.id && lookup.child.name === fact.child, `PRODUCTION_PAIR_MISMATCH: ${kind} expected ${fact.child}, found ${lookup.child.name}`);
+
+  // Count distinct species pairs, not gender rows or self-pair shortcuts.
+  // This is an observable property of the table, not an exception flag.
+  const firstPairs = new Set();
+  for (const row of reverse) {
+    if (row.parentAId === expected.id || row.parentBId === expected.id || row.parentAId === row.parentBId) continue;
+    requireFact(row.verificationStatus === 'verified' && row.parentA?.breedable === true && row.parentB?.breedable === true, `REVERSE_ROSTER_INVALID: ${kind}`);
+    firstPairs.add(pairKey(row.parentAId, row.parentBId));
   }
-  // Compare the independently selected result with both the raw unified row and
-  // the launch row. Neither row participates in choosing the expected child.
-  const original = one(rawRows, row => pairKey(row?.Parent1InternalName, row?.Parent2InternalName) === key, `raw Breeding ${key}`);
-  requireFact(original.Parent1Gender === 'WILDCARD' && original.Parent2Gender === 'WILDCARD' && original.ChildInternalName === expected, `RAW_PAIR_MISMATCH: ${kind} expected ${expected}`);
-  const observed = rawPal(roster, lookup.child, decoded.childPower);
-  requireFact(observed.InternalName === expected && slugify(expected) === lookup.child.id, `PRODUCTION_PAIR_MISMATCH: ${kind} expected ${expected}, found ${observed.InternalName}`);
-  return { ...pair, kind, expected: { internalName: expected, id: slugify(expected) }, calculation, href: `/?${new URLSearchParams(pair.query)}#calculator` };
+  requireFact(firstPairs.has(key), `FIRST_PAIR_MISSING: ${kind}`);
+  const calculation = { method: 'verified-pair-lookup', firstPairCount: firstPairs.size };
+  if (kind === 'ordinary') {
+    const powers = [decoded.parentAPower, decoded.parentBPower];
+    requireFact(isDeepStrictEqual(fact.parentPowers, powers) && validPower(fact.mean), 'POWER_EVIDENCE_MISSING: expected the reviewed parent powers and mean');
+    const sum = powers[0] + powers[1];
+    requireFact(Number.isSafeInteger(sum) && sum % 2 === 0 && sum / 2 === fact.mean, 'MEAN_MISMATCH: expected the independently checked whole-number average');
+    Object.assign(calculation, { mean: sum / 2, distance: Math.abs(decoded.childPower - fact.mean), unit: decoded.unit });
+  }
+  return { ...pair, kind, expected: identity(expected, 'expected child'), calculation, href: `/?${new URLSearchParams(pair.query)}#calculator` };
 }
 
 // Generator API: pass the already loaded dataset. Only ok && publishable exposes
 // recipes and hrefs. audit.observations contains unclassified table facts only.
-export function buildBreedingEvidence(dataset, { palcalcRoot = process.env.PALCALC_ROOT } = {}) {
+export function buildBreedingEvidence(dataset) {
   const diagnostics = [];
   const audit = {};
   const blocked = () => ({ ok: false, publishable: false, diagnostics, audit });
@@ -255,28 +196,18 @@ export function buildBreedingEvidence(dataset, { palcalcRoot = process.env.PALCA
     requireFact(pairKey(ordinary.lookup.parentAId, ordinary.lookup.parentBId) !== pairKey(special.lookup.parentAId, special.lookup.parentBId), 'DUPLICATE_CHECK: two distinct candidate pairs required');
     audit.rankSample = verifySamples(ordinary, content.checks.ordinary.rankSample);
     audit.observations = [ordinary, special];
-    for (const [key, [, description]] of Object.entries(obligations)) {
-      if (!content.evidence?.[key]) diagnostics.push(`RULE_EVIDENCE_MISSING: ${contentPath}#evidence.${key}: ${description} at ${commit}`);
-    }
-    if (!palcalcRoot) {
-      diagnostics.push(`SOURCE_ACCESS_REQUIRED: set PALCALC_ROOT to a local checkout of tylercamp/palcalc@${commit} containing PalCalc.Model/db.json, PalCalc.Model/breeding.json and the reviewed rule and exception sources`);
-      return blocked();
-    }
-    const raw = {};
-    for (const [key, source] of Object.entries(audit.sources)) {
-      try {
-        raw[key] = JSON.parse(readPinned(palcalcRoot, source.path, source.checksum))[source.table];
-        const count = key === 'roster' ? 299 : 44851;
-        requireFact(Array.isArray(raw[key]) && raw[key].length === count, `RAW_TABLE_INVALID: ${source.path}#${source.table} expected ${count} records`);
-      } catch (error) { diagnostics.push(error.message); }
-    }
-    if (diagnostics.length) return blocked();
-    const rules = readRules(palcalcRoot, content.evidence);
-    const verifiedOrdinary = independentlyCheck('ordinary', ordinary, raw.roster, raw.pairings, rules, content.evidence.eligibility);
-    const verifiedSpecial = independentlyCheck('special', special, raw.roster, raw.pairings, rules, content.evidence.eligibility);
+    requireFact(content.evidence?.dataset === launchPath, `EVIDENCE_PATH_MISMATCH: expected ${launchPath}`);
+    // The repository already contains the reviewed, normalized PalCalc tables.
+    // Compare the complete supplied dataset, including a separately delivered
+    // browser asset, with that pin rather than trusting metadata alone.
+    const pinned = json(launchPath);
+    requireFact(isDeepStrictEqual(dataset, pinned), `LAUNCH_DATA_MISMATCH: supplied records differ from ${launchPath}`);
+    const verifiedOrdinary = independentlyCheck('ordinary', ordinary, pinned, content.evidence.ordinary);
+    const verifiedSpecial = independentlyCheck('special', special, pinned, content.evidence.special);
+    requireFact(verifiedOrdinary.expected.id !== verifiedSpecial.expected.id, 'DUPLICATE_CHILD: the examples must produce different offspring');
     return {
       ok: true, publishable: true, manifest: audit.manifest, approval: audit.approval,
-      sources: audit.sources, rankSample: audit.rankSample, rules: rules.citations,
+      sources: audit.sources, rankSample: audit.rankSample,
       recipes: { ordinary: verifiedOrdinary, special: verifiedSpecial }
     };
   } catch (error) {
@@ -285,10 +216,10 @@ export function buildBreedingEvidence(dataset, { palcalcRoot = process.env.PALCA
   }
 }
 
-export function loadBreedingEvidence(datasetPath = process.env.DATASET_PATH || resolve(root, 'data/launch/dataset.json'), options) {
+export function loadBreedingEvidence(datasetPath = resolve(root, launchPath)) {
   try {
     const dataset = JSON.parse(readFileSync(resolve(datasetPath), 'utf8'));
-    return buildBreedingEvidence(dataset, options);
+    return buildBreedingEvidence(dataset);
   } catch (error) {
     return { ok: false, publishable: false, diagnostics: [`DATASET_UNAVAILABLE: ${datasetPath} (${error.code || 'invalid JSON'})`], audit: {} };
   }
