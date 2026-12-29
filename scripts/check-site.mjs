@@ -330,7 +330,7 @@ for (const [route, page] of pages) {
   }
 }
 
-function checkRecipeEvidence(page, evidence, delivered) {
+function checkRecipeEvidence(page, evidence, delivered, specialSpec) {
   const expect = (condition, message) => { if (!condition) errors.push(`${checksPath}: ${message}`); };
   const canonical = `${origin}${checksPath}`;
   expect(sitemapLocations.filter((url) => url === canonical).length === 1, "expected exactly one production sitemap entry");
@@ -395,8 +395,9 @@ function checkRecipeEvidence(page, evidence, delivered) {
     names.push(name);
     const card = cards[index]?.[2] || "";
     const heading = kind === "ordinary" ? "Ordinary pair" : "Special combination";
-    const pinnedName = kind === "ordinary" ? "Lamball + Nitewing → Kelpsea" : "Kitsun + Astegon → Shadowbeak";
-    expect(name === pinnedName && recipe.kind === kind && recipe.calculation.method === "verified-pair-lookup" && recipe.expected.id === child.id
+    const pinnedExample = kind === "ordinary" ? name === "Lamball + Nitewing → Kelpsea"
+      : specialSpec.firstPairCount === 1 && specialSpec.targetNames.includes(child.name);
+    expect(pinnedExample && recipe.kind === kind && recipe.calculation.method === "verified-pair-lookup" && recipe.expected.id === child.id
       && recipe.lookup.verificationStatus === "verified" && cards[index]?.[1] === kind
       && text(card.match(/<h2\b[^>]*>([\s\S]*?)<\/h2>/)?.[1]) === heading,
       `${kind}: classification, independent child or heading mismatch`);
@@ -436,10 +437,20 @@ function checkRecipeEvidence(page, evidence, delivered) {
   // without using the reverse engine or its synthetic same-species shortcut.
   for (const recipe of [ordinary, special]) {
     const target = recipe.expected.id;
-    const firstPairs = new Set(delivered.combinations.filter((row) => row.childId === target
-      && row.parentAId !== target && row.parentBId !== target && row.parentAId !== row.parentBId)
-      .map((row) => [row.parentAId, row.parentBId].sort().join(":")));
+    const firstRows = delivered.combinations.filter((row) => row.childId === target
+      && row.parentAId !== target && row.parentBId !== target && row.parentAId !== row.parentBId);
+    const firstPairs = new Set(firstRows.map((row) => [row.parentAId, row.parentBId].sort().join(":")));
     const count = firstPairs.size;
+    if (recipe.kind === "special") {
+      const { parentA, parentB } = recipe.requiredInputs;
+      const row = firstRows[0];
+      expect(firstRows.length === 1 && row.parentAId === parentA.id && row.parentBId === parentB.id
+        && row.verificationStatus === "verified" && row.parentAGender === "WILDCARD" && row.parentBGender === "WILDCARD"
+        && specialCopy.includes(`To hatch your first ${recipe.expected.name}, use ${parentA.name} + ${parentB.name}.`),
+        "special: expected the sole verified first-hatch record and its exact parents");
+    } else {
+      expect(count > 1, "ordinary: expected multiple distinct first-hatch pairs");
+    }
     const label = `${count.toLocaleString("en-US")} distinct parent ${count === 1 ? "pair" : "pairs"}`;
     const prefix = recipe.kind === "ordinary" ? "the table lists" : "it lists";
     expect(count > 0 && recipe.calculation.firstPairCount === count
@@ -464,7 +475,8 @@ if (production) {
   }
   const deliveredPath = join(root, "assets/dataset.json");
   const delivered = JSON.parse(await readFile(deliveredPath, "utf8"));
-  checkRecipeEvidence(pages.get(checksPath), loadBreedingEvidence(deliveredPath), delivered);
+  const recipeCopy = JSON.parse(await readFile(new URL("../content/breeding-1-0-checks.json", import.meta.url), "utf8"));
+  checkRecipeEvidence(pages.get(checksPath), loadBreedingEvidence(deliveredPath), delivered, recipeCopy.evidence.special);
 }
 
 // Negative control: remove only the article link, leaving the real shared
