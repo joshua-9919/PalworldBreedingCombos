@@ -395,6 +395,7 @@ const chainBody = () => `<section class="tool-heading shell"><h1>Palworld Breedi
     <li><strong>${example.child} + ${example.partner} → ${example.target}</strong>. Pair the newly hatched ${example.child} with your original ${example.partner}. The second egg gives you ${example.target}.</li>
   </ol>
   <p>New to breeding? See how to hatch ${example.child} from the first egg and use it as a parent in step 2.</p>` : `<p class="notice">This preview does not contain a validated Felbat route with and without Nyafia. No example pairings are shown.</p><p>For an introduction to the Breeding Farm, eggs and Cake, read breeding basics.</p>`}
+  <p>If you know which Pals you already own and want to start with, select them manually in the browser planner; if you’d rather plan from the Pals in a compatible Palworld save, see <a href="/palcalc/">how desktop PalCalc compares with the browser planner</a>.</p>
   <p>Find out <a href="/guide/breeding-basics/">what to check if your newly hatched pal can’t breed with the next parent</a>.</p>
   </section>
   <section>
