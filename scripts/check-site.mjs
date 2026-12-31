@@ -568,7 +568,7 @@ if (chain) {
 if (breedingGuide) {
   if (breedingGuide.title !== "Palworld 1.0 Breeding Calculator Guide: When Gender Matters") errors.push("/guide/: unexpected title");
   if (breedingGuide.description !== "See why Katress and Wixen can hatch either Katress Ignis or Wixen Noct. Match the parents’ genders, then check the pair in the calculator.") errors.push("/guide/: unexpected meta description");
-  for (const field of ["lead", "faq"]) {
+  for (const field of production ? ["faq"] : ["lead", "faq"]) {
     requireTopics(`/guide/ ${field}`, breedingGuide[field], [/(?:Palworld |Calculator )1\.0/i, /ordinary/i, /special/i, /gender/i]);
   }
 }
@@ -594,7 +594,11 @@ if (production && home && guide && chain && breedingGuide) {
   const sourceCommit = sourceTables[0]?.revision.match(/commit ([a-f0-9]{40})/)?.[1];
   const { gameVersion, datasetVersion, verificationStatus } = dataset.manifest;
   const rosterSample = samples.sources.find((source) => source.sourceId === "palworld-tools-build-24088745");
-  const [, coverage = "", worked = ""] = breedingGuide.main.split(/<h2\b[^>]*>/i);
+  const openingSection = breedingGuide.main.match(/<section id="guide-opening"[^>]*>([\s\S]*?)<\/section>/);
+  const intro = openingSection?.[1] || "";
+  const laterBody = openingSection ? breedingGuide.main.slice(openingSection.index + openingSection[0].length) : breedingGuide.main;
+  const laterGuide = { main: laterBody, links: bodyLinks(laterBody) };
+  const [, coverage = "", worked = ""] = laterBody.split(/<h2\b[^>]*>/i);
   const relationship = "Lamball + Nitewing → Kelpsea";
   if (ledger.review.status !== "verified" || verificationStatus !== "verified" || datasetVersion !== approvedVersion
     || !approval.updateScope.basis.includes(`to ${release}`) || sourceTables.length !== 2
@@ -649,7 +653,47 @@ if (production && home && guide && chain && breedingGuide) {
   };
   const specialIndex = dataset.specialCombinations || [];
   const indexedSpecial = (row) => specialIndex.some((special) => anyOrder(special, row.parentAId, row.parentBId));
-  const [ordinary, special] = pairLinks(breedingGuide).map(pairRows);
+  const leadMarkup = breedingGuide.main.match(/<p class="lede">([\s\S]*?)<\/p>/i)?.[1] || "";
+  const introHeadings = [...intro.matchAll(/<h2>([\s\S]*?)<\/h2>/gi)].map((match) => text(match[1]));
+  const expectedIntroHeadings = ["Can swapping the input order change what hatches?", "Katress + Wixen: match each parent’s gender to the offspring", "Check this pair in the calculator"];
+  const prose = [text(leadMarkup), ...[...intro.matchAll(/<p>([\s\S]*?)<\/p>/gi)].map((match) => text(match[1]))].join(" ");
+  const wordCount = prose.match(/\b[A-Za-z]+(?:[’'-][A-Za-z]+)*\b/g)?.length || 0;
+  const leadLinks = bodyLinks(leadMarkup);
+  const prefill = leadLinks.length === 1 ? new URL(leadLinks[0], origin) : null;
+  const katress = dataset.pals.find((pal) => pal.name === "Katress");
+  const wixen = dataset.pals.find((pal) => pal.name === "Wixen");
+  const records = dataset.combinations.filter((row) => anyOrder(row, katress?.id, wixen?.id));
+  const displayGender = (value) => value[0] + value.slice(1).toLowerCase();
+  const expectedCells = records.map((row) => {
+    const katressFirst = row.parentAId === katress.id;
+    return [displayGender(katressFirst ? row.parentAGender : row.parentBGender),
+      displayGender(katressFirst ? row.parentBGender : row.parentAGender), name(row.childId)];
+  });
+  const table = intro.match(/<tbody>([\s\S]*?)<\/tbody>/i)?.[1] || "";
+  const cells = [...table.matchAll(/<tr>([\s\S]*?)<\/tr>/gi)].map((record) =>
+    [...record[1].matchAll(/<td>([\s\S]*?)<\/td>/gi)].map((match) => text(match[1])));
+  const rowsKey = (rows) => JSON.stringify(rows.map((row) => row.join("|")).sort());
+  const introLinks = bodyLinks(intro);
+  const targets = introLinks.filter((href) => href.startsWith("/?")).map((href) => new URL(href, origin));
+  if (!openingSection || !/^No\./.test(text(leadMarkup)) || JSON.stringify(introHeadings) !== JSON.stringify(expectedIntroHeadings) || wordCount < 800) {
+    errors.push("/guide/: expected an answer-first introduction, three ordered headings and at least 800 words of prose");
+  }
+  requireTopics("/guide/ introduction", prose, [/palworld 1\.0 breeding calculator/i, /palworld breeding calculator 1\.0/i,
+    /breeding calculator palworld 1\.0/i, /Required inputs:/i, /Decoded values:/i, /categorical fields/i,
+    /\(3050 \+ 2560\) ÷ 2 = 2805 breeding-power points/i]);
+  if (!sourceCommit || !["db", "breeding"].every((file) => introLinks.includes(`https://github.com/tylercamp/palcalc/blob/${sourceCommit}/PalCalc.Model/${file}.json`))
+    || !introLinks.includes(rosterSample?.url)) errors.push("/guide/: missing pinned roster and breeding tables or independent power sample");
+  if (!prefill || prefill.origin !== origin || prefill.searchParams.get("parentA") !== katress?.slug
+    || prefill.searchParams.get("parentB") !== wixen?.slug || pairRows(prefill).length !== 2
+    || records.length !== 2 || rowsKey(cells) !== rowsKey(expectedCells)
+    || !expectedCells.every(([a, b, child]) => text(leadMarkup).toLowerCase().includes(`${a} Katress with ${b} Wixen gives ${child}`.toLowerCase()))
+    || records.some((row) => row.verificationStatus !== "verified" || !hasReverse(row))
+    || targets.length !== 2 || records.some((row) => !targets.some((url) =>
+      url.hash === "#calculator" && hasParams(url, ["mode", "target"]) && url.searchParams.get("mode") === "target"
+      && url.searchParams.get("target") === byId.get(row.childId)?.slug))) {
+    errors.push("/guide/: lead, prefill, side-by-side gender rows and target links must agree with both verified records");
+  }
+  const [ordinary, special] = pairLinks(laterGuide).map(pairRows);
   const workedLinks = bodyLinks(worked);
   const ordinaryLinks = bodyLinks(worked.match(/<p\b[^>]*>[\s\S]*?<\/p>/i)?.[0] || "");
   if (ordinaryLinks.length !== 2 || ordinaryLinks[0] !== workedLinks[0] || ordinaryLinks[1] !== checksPath) {
@@ -660,7 +704,7 @@ if (production && home && guide && chain && breedingGuide) {
   const kelpseaTargets = exampleUrls(breedingGuide).filter((url) => bySlug.get(url.searchParams.get("target"))?.name === "Kelpsea");
   const kelpsea = bySlug.get(reverseLookup?.searchParams.get("target"));
   const validGuideLookup = workedUrls.length === 2 && forwardLookup.origin === origin && reverseLookup.origin === origin
-    && forwardLookup.href === pairLinks(breedingGuide)[0]?.href
+    && forwardLookup.href === pairLinks(laterGuide)[0]?.href
     && bySlug.get(forwardLookup.searchParams.get("parentA"))?.name === "Lamball"
     && bySlug.get(forwardLookup.searchParams.get("parentB"))?.name === "Nitewing"
     && reverseLookup.pathname === "/" && reverseLookup.hash === "#calculator"
@@ -675,9 +719,9 @@ if (production && home && guide && chain && breedingGuide) {
     : special?.length === 2 && !specialIndex.length && special[0].childId !== special[1].childId
       && special.every((row) => [name(row.parentAId), name(row.parentBId)].sort().join("+") === "Katress+Wixen")
       && special.map((row) => `${row.parentAGender}/${row.parentBGender}`).sort().join(",") === "FEMALE/MALE,MALE/FEMALE";
-  if (pairLinks(breedingGuide).length !== 2 || ordinary?.length !== 1 || !unrestricted(ordinary[0]) || indexedSpecial(ordinary[0])
-    || !hasReverse(ordinary[0]) || !displays(breedingGuide, ordinary[0]) || !validGuideLookup
-    || !validSpecial || !special.every((row) => hasReverse(row) && displays(breedingGuide, row, special.length === 2))
+  if (pairLinks(laterGuide).length !== 2 || ordinary?.length !== 1 || !unrestricted(ordinary[0]) || indexedSpecial(ordinary[0])
+    || !hasReverse(ordinary[0]) || !displays(laterGuide, ordinary[0]) || !validGuideLookup
+    || !validSpecial || !special.every((row) => hasReverse(row) && displays(laterGuide, row, special.length === 2))
     || anyOrder(special[0], ordinary[0].parentAId, ordinary[0].parentBId)) {
     errors.push("/guide/: ordinary and special links must match distinct dataset pairs and their stated outcomes");
   }
