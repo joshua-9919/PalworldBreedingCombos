@@ -1,5 +1,5 @@
 import { findShortestChain } from "./chain-engine.js";
-import { buildParentPairs } from "./pair-engine.js";
+import { buildParentPairs, findOffspring } from "./pair-engine.js";
 
 const root = document.documentElement;
 const datasetUrl = root.dataset.datasetUrl;
@@ -53,24 +53,33 @@ const metaMarkup = () => {
   return `<div class="result-meta"><span>Game version <b>${escapeHtml(manifest.gameVersion)}</b></span><span>Dataset <b>${escapeHtml(manifest.datasetVersion)}</b></span><span>Generated <b>${escapeHtml(generated)}</b></span><span>Source revision <b>${escapeHtml(manifest.sourceRevision)}</b></span><span>Verification <b>${escapeHtml(manifest.verificationStatus)}</b></span></div>`;
 };
 
-function canonicalPair(a, b) { return [a, b].sort(); }
-
 function findChild(parentAId, parentBId) {
-  const parentA = palsById.get(parentAId);
-  const parentB = palsById.get(parentBId);
-  if (!parentA || !parentB) return { ok: false, message: "Enter a Pal name or Paldeck number from the suggestions." };
-  if (!parentA.breedable || !parentB.breedable) return { ok: false, message: "One selected Pal is marked unbreedable in this dataset." };
-  if (parentAId === parentBId) return { ok: true, child: parentA, rule: "same-species", verification: parentA.verificationStatus };
-  const [a, b] = canonicalPair(parentAId, parentBId);
-  const matches = combinations().filter((combo) => combo.parentAId === a && combo.parentBId === b);
-  if (matches.length === 1) {
-    const match = matches[0];
-    const special = dataset.specialCombinations?.some((row) => row.childId === match.childId
-      && ((row.parentAId === a && row.parentBId === b) || (row.parentAId === b && row.parentBId === a)));
-    return { ok: true, child: palsById.get(match.childId), rule: special ? "special combination" : "versioned lookup", verification: match.verificationStatus };
-  }
-  if (matches.length > 1) return { ok: true, choices: matches, rule: "gender-dependent", verification: matches[0].verificationStatus };
-  return { ok: false, message: "No validated result exists for this pair in the active dataset." };
+  return findOffspring(parentAId, parentBId, { palsById, combinations: combinations(), specialCombinations: dataset.specialCombinations });
+}
+
+function parentLabel(pal, gender) {
+  return gender === "WILDCARD" ? pal.name : `${pal.name} (${gender.toLowerCase()})`;
+}
+
+function renderGenderChoices(output, choices) {
+  const records = choices.map((row) => ({
+    parents: `${parentLabel(palsById.get(row.parentAId), row.parentAGender)} + ${parentLabel(palsById.get(row.parentBId), row.parentBGender)}`,
+    child: palsById.get(row.childId)
+  }));
+  // A share URL identifies two species, not the individuals in a Palbox.
+  // Start with the complete comparison and only narrow it by explicit choice.
+  const filter = records.length > 1 ? `<div class="gender-match"><label for="genderMatch">Match your Pals’ genders</label><select class="select-native" id="genderMatch" data-gender-match><option value="">Compare all assignments</option>${records.map(({ parents }, index) => `<option value="${index}">${escapeHtml(parents)}</option>`).join("")}</select><small class="field-help">Share links reopen all assignments for these two species.</small></div>` : "";
+  output.classList.add("result-ready");
+  output.innerHTML = `<p class="result-label">Gender-dependent offspring</p><h3>Match both parents’ genders</h3><p>Check the gender beside each name against your Pals in the Breeding Farm. Input order does not set gender.</p>${filter}<div class="pair-list"></div>${root.dataset.build === "production" ? '<p><a class="text-link" href="/guide/#guide-opening">How to read the PalCalc v1.22.0 gender records →</a></p>' : ""}${shareMarkup()}${metaMarkup()}`;
+  const list = output.querySelector(".pair-list");
+  const select = output.querySelector("[data-gender-match]");
+  const show = () => {
+    const selected = select?.value ?? "";
+    const rows = records.filter((row, index) => selected === "" || selected === String(index));
+    list.innerHTML = rows.map(({ parents, child }) => `<div class="pair-row"><span>${escapeHtml(parents)}</span><span>→</span><span><a class="text-link" href="/?mode=target&amp;target=${encodeURIComponent(child.slug)}#calculator" aria-label="Find parent pairs for ${escapeHtml(child.name)}">${escapeHtml(child.name)}</a></span></div>`).join("");
+  };
+  select?.addEventListener("change", show);
+  show();
 }
 
 const parentPairs = (targetId) => buildParentPairs({ targetId, pals: dataset.pals, combinations: combinations() });
@@ -80,18 +89,32 @@ function renderError(output, message, heading = "Check this selection") {
   output.innerHTML = `<div class="empty-egg" aria-hidden="true"><span></span></div><p class="result-label">No validated result</p><h3>${escapeHtml(heading)}</h3><p>${escapeHtml(message)}</p>${metaMarkup()}`;
 }
 
+function activateLookup(output, alternate) {
+  output.classList.remove("hidden");
+  if (!alternate) return;
+  alternate.classList.remove("result-ready");
+  alternate.classList.add("hidden");
+  alternate.replaceChildren();
+}
+
+// Invalidate on the edit itself, before blur, Enter or native required-field
+// validation. A hidden result from the other All Combos field is stale too.
+function clearOnEdit(control, output, emptyQuery = {}, alternate = null) {
+  const initial = output.innerHTML || '<p class="result-label">Partner results</p><h3>Choose a parent Pal</h3>';
+  control.addEventListener("input", () => {
+    if (!output.classList.contains("hidden") && !output.querySelector(".result-meta")) return;
+    activateLookup(output, alternate);
+    output.classList.remove("result-ready");
+    output.innerHTML = initial;
+    updateQuery(emptyQuery);
+  });
+}
+
 function initParentsCalculator(params) {
   const form = document.querySelector("[data-parents-form]");
   if (!form) return;
   const output = document.querySelector("[data-result]");
-  const initialResult = output.innerHTML;
-  // Clear the previous egg and share URL before native required-field validation can stop submission.
-  form.addEventListener("input", () => {
-    if (!output.classList.contains("result-ready")) return;
-    output.classList.remove("result-ready");
-    output.innerHTML = initialResult;
-    updateQuery({});
-  });
+  clearOnEdit(form.querySelector(".inputs-panel"), output);
   const render = () => {
     const parentAInput = form.elements.namedItem("parentA");
     const parentBInput = form.elements.namedItem("parentB");
@@ -102,8 +125,7 @@ function initParentsCalculator(params) {
     if (!result.ok) return renderError(output, result.message);
     updateQuery({ mode: "parents", parentA: parentA.slug, parentB: parentB.slug });
     if (result.choices) {
-      output.classList.add("result-ready");
-      output.innerHTML = `<p class="result-label">Gender-dependent offspring</p><h3>Parent genders change the child</h3><div class="pair-list">${result.choices.map((choice) => `<div class="pair-row"><span>${escapeHtml(palsById.get(choice.parentAId).name)} (${escapeHtml(choice.parentAGender.toLowerCase())}) + ${escapeHtml(palsById.get(choice.parentBId).name)} (${escapeHtml(choice.parentBGender.toLowerCase())})</span><span>→</span><span>${escapeHtml(palsById.get(choice.childId).name)}</span></div>`).join("")}</div>${shareMarkup()}${metaMarkup()}`;
+      renderGenderChoices(output, result.choices);
       track("calculate", { mode: "parents", result: "gender-dependent" });
       return;
     }
@@ -112,10 +134,12 @@ function initParentsCalculator(params) {
     track("calculate", { mode: "parents", result: result.child.slug });
   };
   form.addEventListener("submit", (event) => { event.preventDefault(); render(); });
-  if (params.get("mode") === "parents") {
+  if (["mode", "parentA", "parentB", "parent", "target"].some((key) => params.has(key))) {
     const a = sharedPal(params, "parentA");
     const b = sharedPal(params, "parentB");
-    if (params.getAll("mode").length !== 1 || !a || !b || params.has("target")) return renderError(output, "Choose two valid parents from the active dataset.", "Invalid shared URL");
+    if (params.get("mode") !== "parents" || params.getAll("mode").length !== 1 || !a || !b || params.has("target") || params.has("parent")) {
+      return renderError(output, "Choose two valid parents from the active dataset.", "Invalid shared URL");
+    }
     setPalInput(form.elements.namedItem("parentA"), a); setPalInput(form.elements.namedItem("parentB"), b); render();
   }
 }
@@ -127,9 +151,9 @@ function initTargetLookup(params) {
   const runButton = document.querySelector("[data-run-target]");
   if (!input || !output) return;
   const onHome = Boolean(input.closest("[data-home-target]"));
+  clearOnEdit(input, output, onHome ? { mode: "target" } : {}, oneParentOutput);
   const render = () => {
-    output.classList.remove("hidden");
-    oneParentOutput?.classList.add("hidden");
+    activateLookup(output, oneParentOutput);
     const target = resolvePal(input.value);
     if (!target) {
       const reason = "Enter a Pal name or Paldeck number from the suggestions.";
@@ -146,7 +170,7 @@ function initTargetLookup(params) {
     const renderPairs = (showAll = false) => {
       const visiblePairs = showAll ? pairs : pairs.slice(0, 24);
       output.classList.add("result-ready");
-      output.innerHTML = `<p class="result-label">Direct parent combinations</p><h3>${escapeHtml(target.name)}</h3><p class="result-count">Showing ${visiblePairs.length.toLocaleString()} of ${pairs.length.toLocaleString()} validated pairs</p><div class="pair-list">${visiblePairs.map((pair) => `<div class="pair-row"><span>${escapeHtml(pair.parentA.name)}${pair.parentAGender !== "WILDCARD" ? ` (${escapeHtml(pair.parentAGender.toLowerCase())})` : ""}</span><span>+</span><span>${escapeHtml(pair.parentB.name)}${pair.parentBGender !== "WILDCARD" ? ` (${escapeHtml(pair.parentBGender.toLowerCase())})` : ""}</span></div>`).join("")}</div>${!showAll && pairs.length > visiblePairs.length ? `<button class="button secondary result-more" type="button" data-show-all-pairs>Show all ${pairs.length.toLocaleString()} combinations</button>` : ""}${shareMarkup()}${metaMarkup()}`;
+      output.innerHTML = `<p class="result-label">Direct parent combinations</p><h3>${escapeHtml(target.name)}</h3><p class="result-count">Showing ${visiblePairs.length.toLocaleString()} of ${pairs.length.toLocaleString()} validated pairs</p><div class="pair-list">${visiblePairs.map((pair) => `<div class="pair-row"><span>${escapeHtml(parentLabel(pair.parentA, pair.parentAGender))}</span><span>+</span><span>${escapeHtml(parentLabel(pair.parentB, pair.parentBGender))}</span></div>`).join("")}</div>${!showAll && pairs.length > visiblePairs.length ? `<button class="button secondary result-more" type="button" data-show-all-pairs>Show all ${pairs.length.toLocaleString()} combinations</button>` : ""}${shareMarkup()}${metaMarkup()}`;
       if (onHome) {
         output.querySelector(".result-count").insertAdjacentHTML("afterend", `<p>Missing a parent? <a class="text-link" href="/chain/?target=${encodeURIComponent(target.slug)}#chain-planner">Plan for ${escapeHtml(target.name)} from your Palbox →</a> The planner skips gender-specific pairs.</p>`);
       }
@@ -182,9 +206,9 @@ function initOneParent(params) {
   const targetOutput = document.querySelector("[data-target-result]");
   const runButton = document.querySelector("[data-run-one-parent]");
   if (!input || !output) return;
+  clearOnEdit(input, output, {}, targetOutput);
   const render = () => {
-    output.classList.remove("hidden");
-    targetOutput?.classList.add("hidden");
+    activateLookup(output, targetOutput);
     const parent = resolvePal(input.value);
     if (!parent) {
       const reason = "Enter a Pal name or Paldeck number from the suggestions.";
@@ -208,7 +232,7 @@ function initOneParent(params) {
       return renderError(output, reason);
     }
     output.classList.add("result-ready");
-    output.innerHTML = `<p class="result-label">Partner results</p><h3>${escapeHtml(parent.name)}</h3><div class="pair-list">${results.map((item) => `<div class="pair-row"><span>${item.parentGender !== "WILDCARD" ? `${escapeHtml(item.parentGender.toLowerCase())} + ` : "+ "}${escapeHtml(item.partner.name)}${item.partnerGender !== "WILDCARD" ? ` (${escapeHtml(item.partnerGender.toLowerCase())})` : ""}</span><span>→</span><span>${escapeHtml(item.child.name)}</span></div>`).join("")}</div>${shareMarkup()}${metaMarkup()}`;
+    output.innerHTML = `<p class="result-label">Partner results</p><h3>${escapeHtml(parent.name)}</h3><div class="pair-list">${results.map((item) => `<div class="pair-row"><span>${item.parentGender !== "WILDCARD" ? `${escapeHtml(parentLabel(parent, item.parentGender))} + ` : "+ "}${escapeHtml(parentLabel(item.partner, item.partnerGender))}</span><span>→</span><span>${escapeHtml(item.child.name)}</span></div>`).join("")}</div>${shareMarkup()}${metaMarkup()}`;
     track("result", { mode: "one-parent", parent: parent.slug, resultCount: results.length });
     track("calculate", { mode: "one-parent", parent: parent.slug, resultCount: results.length });
   };
@@ -221,7 +245,11 @@ function initOneParent(params) {
   runButton?.addEventListener("click", render);
   if (params.has("parent") && !params.has("target") && params.get("mode") !== "target") {
     const parent = sharedPal(params, "parent");
-    if (!parent) return renderError(output, "This shared parent is not available in the active dataset.", "Invalid shared URL");
+    if (!parent || params.getAll("mode").length > 1 || (params.has("mode") && params.get("mode") !== "one-parent")
+      || params.has("parentA") || params.has("parentB")) {
+      activateLookup(output, targetOutput);
+      return renderError(output, "Choose one valid parent from the active dataset.", "Invalid shared URL");
+    }
     setPalInput(input, parent); render();
   }
 }

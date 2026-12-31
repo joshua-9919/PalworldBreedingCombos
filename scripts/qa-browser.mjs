@@ -72,10 +72,10 @@ const waitFor = async (expression, label) => {
   throw new Error(`Timed out waiting for ${label}`);
 };
 const atRoute = (path, condition) => `location.href === ${JSON.stringify(new URL(path, siteOrigin).href)} && (${condition})`;
-const navigate = async (path, ready) => {
+const navigate = async (path, ready, destination = path) => {
   const navigation = await call("Page.navigate", { url: `${siteOrigin}${path}` });
   if (navigation.errorText) throw new Error(`Cannot load ${siteOrigin}${path}: ${navigation.errorText}`);
-  if (ready) await waitFor(atRoute(path, ready), `navigation to ${path}`);
+  if (ready) await waitFor(atRoute(destination, ready), `navigation to ${path}`);
   else await delay(1200);
 };
 const check = (condition, label) => { if (!condition) failures.push(label); };
@@ -87,6 +87,7 @@ await call("DOMStorage.enable");
 const anubisPath = "/breeding/anubis/";
 const viewports = [
   { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false },
+  { width: 320, height: 568, deviceScaleFactor: 1, mobile: true },
   { width: 390, height: 844, deviceScaleFactor: 1, mobile: true }
 ];
 const parentA = pals.get(firstCombo.parentAId);
@@ -126,7 +127,11 @@ async function clickControl(selector) {
     if (nodes.length !== 1) return null;
     const node = nodes[0];
     node.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
-    const rect = node.getBoundingClientRect();
+    // The guide lead contains a wrapping inline link. Its union rectangle can
+    // include whitespace that is not part of the link on a narrow phone.
+    const rect = [...node.getClientRects()].filter(r => r.width && r.height && r.top >= 0 && r.bottom <= innerHeight)
+      .sort((a, b) => b.width - a.width)[0];
+    if (!rect) return null;
     const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
     if (!rect.width || !rect.height || node.disabled || !node.contains(document.elementFromPoint(x, y))) return null;
     return { x, y };
@@ -347,6 +352,237 @@ async function checkRecipeGuide(width) {
   }
 }
 
+const breedingGuidePath = "/guide/";
+const lookupReady = `!!document.querySelector('[data-target-result] .result-meta, [data-one-result] .result-meta')`;
+const guideLookupReady = `document.readyState === 'complete' && !!document.querySelector('#guide-opening tbody')`;
+const displayValue = (pal) => `${pal.paldexNo} · ${pal.name}`;
+const lookupRuns = [];
+
+async function checkHomeLayout(width, targetMode = false) {
+  const layout = await evaluate(`(() => {
+    const heading = document.querySelector('main .tool-heading');
+    const workbench = document.querySelector('#calculator');
+    const panel = workbench.querySelector('.inputs-panel');
+    const fields = [...panel.querySelectorAll('input')];
+    const result = workbench.querySelector('output');
+    const visible = fields.every(field => {
+      const rect = field.getBoundingClientRect();
+      return rect.top >= -1 && rect.bottom <= innerHeight + 1 && rect.left >= -1 && rect.right <= innerWidth + 1
+        && rect.width > 0 && rect.height >= 44 && !field.readOnly && !field.disabled;
+    });
+    return {
+      fields: fields.map(field => field.id), visible,
+      children: [...heading.children].map(node => node.tagName),
+      hint: heading.querySelector('.lede')?.textContent.trim(),
+      direct: heading.nextElementSibling === workbench,
+      below: result.getBoundingClientRect().top >= panel.getBoundingClientRect().bottom - 1,
+      active: workbench.querySelector('[aria-current=page]')?.textContent.trim(),
+      examplesAbove: !!panel.querySelector('.pair-row, .result-title, .example-starters')
+    };
+  })()`);
+  assert.deepEqual(layout.fields, targetMode ? ["targetPal"] : parentFields, `${width}px: wrong calculator fields`);
+  assert.deepEqual(layout.children, ["H1", "P"], `${width}px: extra content above calculator`);
+  assert.equal(layout.hint, "Search by English name or Paldeck number.");
+  assert.equal(layout.active, targetMode ? "Target → Parents" : "Parents → Child");
+  assert.ok(layout.visible && layout.below && layout.direct && !layout.examplesAbove,
+    `${width}px: inputs must fit the first viewport with results and examples below`);
+}
+
+// Use the delivered table directly as the browser oracle, never the UI's
+// matching function. Look up the gender column by species, not by field order.
+function genderEvidence() {
+  const byName = (name) => dataset.pals.find((pal) => pal.name === name);
+  const katress = byName("Katress"), wixen = byName("Wixen");
+  assert.ok(katress?.breedable && wixen?.breedable);
+  const rows = dataset.combinations.filter((row) => [row.parentAId, row.parentBId].includes(katress.id)
+    && [row.parentAId, row.parentBId].includes(wixen.id));
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows.map((row) => pals.get(row.childId)?.name).sort(), ["Katress Ignis", "Wixen Noct"]);
+  assert.deepEqual(rows.map((row) => [row.parentAGender, row.parentBGender].join("/")).sort(), ["FEMALE/MALE", "MALE/FEMALE"]);
+  assert.ok(rows.every((row) => row.verificationStatus === "verified"));
+  const label = (row, pal) => `${pal.name} (${(row.parentAId === pal.id ? row.parentAGender : row.parentBGender).toLowerCase()})`;
+  return { katress, wixen, rows, label };
+}
+
+async function expectGenderRows(evidence, a, b, path, selected = null) {
+  const state = await parentState();
+  assert.equal(state.href, new URL(path, siteOrigin).href, "Parent share state changed unexpectedly");
+  assert.deepEqual(state.values, [displayValue(a), displayValue(b)]);
+  assert.ok(state.visible && state.ready && state.shares === 1 && !state.titles.length);
+  assert.equal(state.label, "Gender-dependent offspring");
+  const actual = await evaluate(`(() => {
+    const output = document.querySelector('[data-result]');
+    const filter = output.querySelector('[data-gender-match]');
+    return {
+      selection: filter?.selectedOptions[0]?.textContent,
+      options: [...filter.options].slice(1).map(option => option.textContent).sort(),
+      rows: [...output.querySelectorAll('.pair-row')].map(row => [row.firstElementChild.textContent,
+        row.lastElementChild.textContent, row.querySelector('a')?.getAttribute('href')]).sort()
+    };
+  })()`);
+  const parents = (row) => `${evidence.label(row, a)} + ${evidence.label(row, b)}`;
+  const expected = evidence.rows.map((row) => {
+    const pal = pals.get(row.childId);
+    return [parents(row), pal.name, `/?mode=target&target=${pal.slug}#calculator`];
+  });
+  assert.deepEqual(actual.options, evidence.rows.map(parents).sort());
+  assert.equal(actual.selection, selected || "Compare all assignments");
+  assert.deepEqual(actual.rows, expected.filter(([pair]) => !selected || pair === selected).sort(),
+    "The child or gender labels no longer match the selected species");
+}
+
+async function expectClearedLookup(stage, error = false) {
+  const state = await evaluate(`(() => {
+    const panels = [...document.querySelectorAll('[data-target-result], [data-one-result]')];
+    return {
+      stale: panels.some(panel => panel.classList.contains('result-ready') || panel.querySelector('.pair-row, .pair-list, .result-title, .result-count, [data-share-result], [data-show-all-pairs], a')),
+      visible: panels.filter(panel => panel.getClientRects().length).map(panel => panel.querySelector('.result-label')?.textContent),
+      query: location.search
+    };
+  })()`);
+  assert.ok(!state.stale && state.visible.length === 1, `${stage}: previous output survived the edit`);
+  if (error) assert.equal(state.visible[0], "No validated result", stage);
+  return state.query;
+}
+
+async function expectSingleLookup(evidence, pal, oneParent, typed = false) {
+  const selector = oneParent ? "[data-one-result]" : "[data-target-result]";
+  const state = await evaluate(`(() => {
+    const output = document.querySelector(${JSON.stringify(selector)});
+    const input = document.getElementById(${JSON.stringify(oneParent ? "oneParent" : "targetPal")});
+    output.querySelector('[data-show-all-pairs]')?.click();
+    return {
+      title: output.querySelector('h3')?.textContent, value: input.value,
+      ready: output.classList.contains('result-ready') && !!output.getClientRects().length && !input.disabled && !input.readOnly,
+      shares: document.querySelectorAll('.calculator-grid [data-share-result]').length,
+      rows: [...output.querySelectorAll('.pair-row')].map(row => [row.firstElementChild.textContent, row.lastElementChild.textContent]),
+      query: location.search
+    };
+  })()`);
+  assert.equal(state.value, typed ? pal.name : displayValue(pal));
+  assert.equal(state.title, pal.name);
+  assert.ok(state.ready && state.shares === 1, "Missing or stale reverse result");
+  assert.equal(state.query, oneParent ? `?mode=one-parent&parent=${pal.slug}` : `?mode=target&target=${pal.slug}`);
+  const { katress, wixen, rows, label } = evidence;
+  if (oneParent) {
+    const partner = pal.id === katress.id ? wixen : katress;
+    const expected = rows.map((row) => [`${label(row, pal)} + ${label(row, partner)}`, pals.get(row.childId).name]).sort();
+    assert.deepEqual(state.rows.filter(([pair]) => pair.includes(`${partner.name} (`)).sort(), expected,
+      "One-parent gender labels or offspring do not match the selected parent");
+  } else {
+    const row = rows.find((item) => item.childId === pal.id);
+    const expected = [label(row, katress), label(row, wixen)].sort();
+    const matching = state.rows.filter((pair) => pair.some((name) => name.startsWith("Katress ("))
+      && pair.some((name) => name.startsWith("Wixen (")));
+    assert.deepEqual(matching.map((pair) => pair.sort()), [expected], "Reverse lookup used the wrong gender assignment");
+  }
+}
+
+async function checkGenderGuide(width, evidence) {
+  const { katress, wixen, rows } = evidence;
+  const pairPath = (a, b) => `/?mode=parents&parentA=${a.slug}&parentB=${b.slug}#calculator`;
+  const forward = pairPath(katress, wixen);
+  const swapped = pairPath(wixen, katress);
+  await navigate(breedingGuidePath, guideLookupReady);
+  const lead = 'main .page-hero .lede a';
+  assert.equal(await evaluate(`document.querySelector('${lead}').getAttribute('href')`), forward);
+  assert.equal(await evaluate(`document.querySelectorAll('main a[href="${checksPath}"]').length`), 1);
+  await clickControl(lead);
+  await waitFor(atRoute(forward, resultReady), "guide's real parents prefill");
+  await checkHomeLayout(width);
+  await checkSurface(width, "/", ["#parentA", "#parentB", "[data-gender-match]", "[data-result] .pair-row"]);
+  await expectGenderRows(evidence, katress, wixen, forward);
+  const options = await evaluate(`(() => {
+    const match = document.querySelector('[data-gender-match]');
+    match.focus(); return [...match.options].map(option => option.textContent);
+  })()`);
+  assert.equal(options.length, 3);
+  for (const option of options.slice(1)) {
+    await pressKey("ArrowDown", "ArrowDown", 40);
+    await expectGenderRows(evidence, katress, wixen, forward, option);
+  }
+  await pressKey("Home", "Home", 36);
+  await expectGenderRows(evidence, katress, wixen, forward);
+  await editParent("parentA", "not-a-real-pal");
+  const badValues = ["not-a-real-pal", displayValue(wixen)];
+  await expectNoRecipe("/#calculator", badValues, "Choose a Pal to get started", "gender rows cleared on edit");
+  await submitParents();
+  await expectNoRecipe("/#calculator", badValues, "Check this selection", "unknown parent after Enter");
+  await editParent("parentA", displayValue(wixen));
+  await editParent("parentB", displayValue(katress));
+  await submitParents();
+  await expectGenderRows(evidence, wixen, katress, swapped);
+  await editParent("parentB", "");
+  await expectNoRecipe("/#calculator", [displayValue(wixen), ""], "Choose a Pal to get started", "missing swapped parent");
+  await enterRecipe(recipeEvidence.recipes.ordinary);
+  await navigate(forward, resultReady);
+  await expectGenderRows(evidence, katress, wixen, forward);
+  for (const extra of ["&parentA=wixen", "&mode=target", "&parent=katress", "&target=wixen-noct"]) {
+    const bad = forward.replace("#calculator", `${extra}#calculator`);
+    await navigate(bad, resultReady);
+    await expectNoRecipe(bad, ["", ""], "Invalid shared URL", "conflicting parent query");
+  }
+  await navigate(swapped, resultReady);
+  await expectGenderRows(evidence, wixen, katress, swapped);
+  await navigate(recipeEvidence.recipes.ordinary.href, resultReady);
+  await expectRecipe(recipeEvidence.recipes.ordinary, "ordinary query replaces gender rows");
+  for (const row of rows) {
+    const target = pals.get(row.childId);
+    const path = `/?mode=target&target=${target.slug}#calculator`;
+    await navigate(breedingGuidePath, guideLookupReady);
+    await clickControl(`#guide-opening a[href="${path}"]`);
+    await waitFor(atRoute(path, lookupReady), `guide target ${target.name}`);
+    await checkHomeLayout(width, true);
+    await expectSingleLookup(evidence, target, false);
+  }
+}
+
+async function checkSingleTransitions(width, evidence, route, oneParent, shorthand) {
+  const key = oneParent ? "parent" : "target";
+  const mode = oneParent ? "one-parent" : "target";
+  const field = oneParent ? "oneParent" : "targetPal";
+  const [first, second] = oneParent ? [evidence.katress, evidence.wixen] : evidence.rows.map((row) => pals.get(row.childId));
+  const path = (value, short = shorthand) => `${route}?${short ? "" : `mode=${mode}&`}${key}=${value}`;
+  const openValid = async (pal) => {
+    await navigate(path(pal.slug), lookupReady, path(pal.slug, false));
+    await expectSingleLookup(evidence, pal, oneParent);
+  };
+  await openValid(first);
+  if (route === "/") await checkHomeLayout(width, true);
+  for (const invalid of ["", "not-a-real-pal"]) {
+    await editParent(field, invalid);
+    const query = await expectClearedLookup("immediately after keyboard edit");
+    assert.equal(query, route === "/" ? "?mode=target" : "", "Old share selection survived an edit");
+    await pressKey("Enter", "Enter", 13, "\r");
+    await expectClearedLookup("invalid lookup after Enter", true);
+    await editParent(field, second.name);
+    await pressKey("Enter", "Enter", 13, "\r");
+    await expectSingleLookup(evidence, second, oneParent, true);
+    await editParent(field, first.name);
+    await pressKey("Enter", "Enter", 13, "\r");
+    await expectSingleLookup(evidence, first, oneParent, true);
+  }
+  for (const invalid of [path(""), path("not-a-real-pal"), `${path(first.slug)}&${key}=${second.slug}`,
+    `${path(first.slug)}&parentA=katress`, `${path(first.slug)}&mode=${shorthand ? "parents" : mode}`]) {
+    await navigate(invalid, lookupReady);
+    assert.equal(await expectClearedLookup(`invalid URL ${invalid}`, true), new URL(invalid, siteOrigin).search);
+    assert.equal(await evaluate(`document.getElementById('${field}').value`), "", "Invalid query supplied a default selection");
+    await openValid(second);
+    await openValid(first);
+  }
+}
+
+async function checkGuideLookups(width) {
+  const evidence = genderEvidence();
+  const guideLabel = `${width}px guide prefill, gender choices, swapped inputs and reverse links`;
+  if (await scenario(guideLabel, () => checkGenderGuide(width, evidence))) lookupRuns.push(guideLabel);
+  for (const [route, oneParent, shorthand] of [["/", false, false], ["/combos/", false, false], ["/combos/", false, true],
+    ["/combos/", true, false], ["/combos/", true, true]]) {
+    const label = `${width}px ${route} ${oneParent ? "one-parent" : "target"} ${shorthand ? "short" : "explicit"} keyboard and URL recovery`;
+    if (await scenario(label, () => checkSingleTransitions(width, evidence, route, oneParent, shorthand))) lookupRuns.push(label);
+  }
+}
+
 let firstAnubisLink;
 async function checkAnubisGuide(width) {
   const label = `${width}px Anubis`;
@@ -447,8 +683,10 @@ for (const viewport of viewports) {
   }
   check(home.faq === 5, `${width}px: homepage five visible FAQs`);
   await checkSurface(width, "/", ["[data-parents-form]", "#parentA", "#parentB", "main a[href='/palcalc/']"]);
+  await scenario(`${width}px first-screen calculator layout`, () => checkHomeLayout(width));
 
   if (production) {
+    await scenario(`${width}px guide lookup regression setup`, () => checkGuideLookups(width));
     check(await evaluate(`!!document.querySelector('main a[href="/breeding/anubis/"]')`), `${width}px: contextual Anubis guide entry`);
     await checkAnubisGuide(width);
   }
@@ -533,6 +771,9 @@ await writeFile(absoluteScreenshot, Buffer.from(screenshot.data, "base64"));
 const expectedRecipeRuns = viewports.length * (2 + parentFields.length * 2 * 2);
 check(production && recipeRuns.length === expectedRecipeRuns,
   `production recipe regression incomplete: ${recipeRuns.length}/${expectedRecipeRuns} scenarios verified`);
+const expectedLookupRuns = viewports.length * 6;
+check(production && lookupRuns.length === expectedLookupRuns,
+  `guide and lookup regression incomplete: ${lookupRuns.length}/${expectedLookupRuns} scenarios verified`);
 check(consoleErrors.length === 0, `console errors: ${consoleErrors.join("; ")}`);
 check(networkErrors.length === 0, `network errors: ${networkErrors.join("; ")}`);
 socket.close();
@@ -541,8 +782,9 @@ const report = {
   status: failures.length ? "fail" : "pass",
   build: production ? "production" : "candidate",
   viewports: viewports.map(({ width, height }) => `${width}x${height}`),
-  responsiveRoutes: ["/", "/palcalc/", "/combos/", "/chain/", ...(production ? [anubisPath] : []), ...(recipeRuns.length ? [checksPath] : [])],
+  responsiveRoutes: ["/", "/palcalc/", "/combos/", "/chain/", ...(production ? [anubisPath, breedingGuidePath] : []), ...(recipeRuns.length ? [checksPath] : [])],
   recipeChecks: { expected: expectedRecipeRuns, completed: recipeRuns.length, scenarios: recipeRuns },
+  lookupChecks: { expected: expectedLookupRuns, completed: lookupRuns.length, scenarios: lookupRuns },
   consoleErrors: consoleErrors.length,
   networkErrors: networkErrors.length,
   screenshot: absoluteScreenshot,
