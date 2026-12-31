@@ -416,7 +416,7 @@ const chainBody = () => `<section class="tool-heading shell"><h1>Palworld Breedi
   <p>Compare the result’s game version and dataset revision with <a href="/data-sources/">Data Sources</a> before using Cake. <a href="#chain-planner">Return to the chain planner</a> to try another starting set.</p>
   </div></section><section class="faq paper-section"><div class="shell narrow"><p class="section-kicker dark">Chain planner FAQ</p><h2>How does the chain search work?</h2>${faqDetails(chainFaq)}</div></section>`;
 
-const prosePage = (heading, lead, sections) => `<section class="page-hero shell"><p class="breadcrumb"><a href="/">Calculator</a> / ${escapeHtml(heading)}</p><h1>${escapeHtml(heading)}</h1><p class="lede">${escapeHtml(lead)}</p></section><section class="content-page"><article class="shell prose">${sections}</article></section>`;
+const prosePage = (heading, lead, sections, leadHtml = escapeHtml(lead)) => `<section class="page-hero shell"><p class="breadcrumb"><a href="/">Calculator</a> / ${escapeHtml(heading)}</p><h1>${escapeHtml(heading)}</h1><p class="lede">${leadHtml}</p></section><section class="content-page"><article class="shell prose">${sections}</article></section>`;
 
 function anubisBody({ target, recipes }) {
   const m = dataset.manifest;
@@ -502,7 +502,8 @@ function buildGuidePairs({ pals, combinations, specialCombinations }) {
     const femaleFirst = rows.find((row) => row.parentAGender === "FEMALE" && row.parentBGender === "MALE");
     const maleFirst = rows.find((row) => row.parentAGender === "MALE" && row.parentBGender === "FEMALE");
     if (rows.length !== 2 || !femaleFirst || !maleFirst || femaleFirst.childId === maleFirst.childId
-      || !rows.every((row) => byId.has(row.childId) && hasReverse(row))) return null;
+      || !rows.every((row) => byId.has(row.childId) && hasReverse(row)
+        && (!productionMode || row.verificationStatus === "verified"))) return null;
     const outcomes = [femaleFirst, maleFirst].map((row) => ({
       first: escapeHtml(byId.get(row.parentAId).name), firstGender: row.parentAGender.toLowerCase(),
       second: escapeHtml(byId.get(row.parentBId).name), secondGender: row.parentBGender.toLowerCase(),
@@ -528,6 +529,51 @@ function buildGuidePairs({ pals, combinations, specialCombinations }) {
 const guidePairs = fixtureMode ? null : buildGuidePairs(dataset);
 if (productionMode && !guidePairs) throw new Error("The breeding guide examples do not match the active pair data");
 const guideHeading = "Palworld 1.0 Breeding Calculator Guide";
+
+function guideOpening(genderPair, evidence, ignis, noct) {
+  const { sources, approval, recipes: { ordinary }, rankSample } = evidence;
+  const rows = genderPair.outcomes.map((row) => {
+    const katressFirst = row.first === "Katress";
+    return {
+      katress: katressFirst ? row.firstGender : row.secondGender,
+      wixen: katressFirst ? row.secondGender : row.firstGender,
+      child: row.child
+    };
+  }).sort((a, b) => a.katress.localeCompare(b.katress, "en"));
+  const describe = (row) => `${row.katress === "female" ? "Female" : "Male"} Katress with ${row.wixen === "female" ? "female" : "male"} Wixen gives ${row.child}`;
+  const label = (value) => value[0].toUpperCase() + value.slice(1);
+  const { parentAPower, parentBPower, unit } = ordinary.decoded;
+  const { mean } = ordinary.calculation;
+  const sourceLink = (source) => `<a href="${escapeHtml(source.url)}">${escapeHtml(source.path)} (${escapeHtml(source.table)} table)</a>`;
+  return {
+    lead: `No. Swapping the calculator inputs does not change what hatches. ${describe(rows[0])}; ${describe(rows[1]).replace(/^./, (char) => char.toLowerCase())}. <a href="${genderPair.pairUrl}">Open the Palworld 1.0 breeding calculator with Katress and Wixen prefilled</a> to compare both rows or edit either parent.`,
+    body: `<section id="guide-opening" aria-label="Katress and Wixen breeding walkthrough">
+  <h2>Can swapping the input order change what hatches?</h2>
+  <p>Parent 1 and Parent 2 are search fields, not slots reserved for a male or a female. With Wixen in the first box and Katress in the second, the calculator finds the same two records as it does with Katress first. The rows can still be printed in the table’s order. That is not a sign that the calculator ignored your edit: it looks up the same two species and keeps each gender label attached to the species it describes.</p>
+  <p>Changing the individuals you use at the Breeding Farm is a different action. To switch from one row below to the other, you need the opposite gender of each species. If you replace only one individual in a male-and-female pair with one of the opposite gender, you end up with two of the same gender, not the other recipe. Check the two individuals before you assign them; moving the names between boxes cannot make an incompatible pair usable.</p>
+  <p>That distinction is useful even when a search such as “breeding calculator palworld 1.0” leads you straight to a shared link. The link identifies species, not individuals in a save. It can show which outcomes are recorded for those species, but it cannot tell you which Katress you picked from your Palbox or whether the Wixen you intend to use meets the other condition.</p>
+
+  <h2>Katress + Wixen: match each parent’s gender to the offspring</h2>
+  <table>
+    <caption>Recorded gender assignments for the two base species</caption>
+    <thead><tr><th scope="col">Katress</th><th scope="col">Wixen</th><th scope="col">Expected offspring</th></tr></thead>
+    <tbody>${rows.map((row) => `<tr><td>${label(row.katress)}</td><td>${label(row.wixen)}</td><td>${row.child}</td></tr>`).join("")}</tbody>
+  </table>
+  <p>Read across a single row. Start with the gender of the Katress you intend to use, check the Wixen in the middle column, and read the offspring on the right only if both match. If you are starting with an offspring in mind, read that row in the opposite direction: it tells you what to look for on each parent’s detail screen. The rows are conditions, not two chances from the same egg. If you have not checked a parent’s gender, leave your choice of row open.</p>
+  <p><strong>Required inputs:</strong> For the browser lookup, identify two exact parent forms by English name or Paldeck identifier. For a specific prediction about your own pair, you also need the gender of each individual; compare those in-game values with the rows rather than typing them into the calculator. Katress Ignis and Wixen Noct are separate roster entries. They are the recorded children here, not aliases you can use in place of either base parent.</p>
+  <p><strong>Decoded values:</strong> The roster maps the names and Paldeck identifiers to internal species identities; the breeding records supply the gender conditions and child identity. Paldeck identifiers and the <code>MALE</code> and <code>FEMALE</code> labels are categorical fields, not quantities. There are no breeding-power units to enter for this lookup, and no average or rounding step selects between these two children.</p>
+  <p>The primary inputs to this calculator are the third-party PalCalc ${escapeHtml(approval.release)} files for Palworld ${escapeHtml(evidence.manifest.gameVersion)}, not an official Pocketpair recipe table. In ${sourceLink(sources.roster)}, match the exact form and read its <code>InternalName</code>. In ${sourceLink(sources.pairings)}, match each parent’s internal name with its corresponding <code>Parent1Gender</code> or <code>Parent2Gender</code> on the same record, then decode <code>ChildInternalName</code> through the roster. A name and its gender must travel together even if you read the parents in the opposite order.</p>
+  <p>For an independent numerical check, the reviewed <a href="${escapeHtml(rankSample.url)}">Palworld Tools build 24088745 sample</a> corroborates the PalCalc <code>BreedingPower</code> values for the ordinary Lamball and Nitewing example later in this guide: <strong>(${parentAPower} + ${parentBPower}) ÷ 2 = ${mean} ${escapeHtml(unit)}</strong>. Doubling the mean gives ${parentAPower + parentBPower} points, the sum of the two sampled values. That check is about the parent values and arithmetic, not a proof of the offspring or of either Katress and Wixen gender assignment. Those assignments come from the recorded breeding rows; neither a reverse search of the same dataset nor the version label amounts to an independent in-game hatch.</p>
+
+  <h2>Check this pair in the calculator</h2>
+  <p>The opening link goes to <strong>Parents → Child</strong> with both base forms selected. Look below the inputs for <strong>Gender-dependent offspring</strong> and match the labels to the Pals you can actually breed. To check order for yourself, put Wixen in Parent 1 and Katress in Parent 2. Select <strong>Calculate offspring</strong> or submit with Enter. Compare each species, gender and child together, not the position of a line on screen.</p>
+  <p>A shared URL supplies two roster keys. Decoding the text from it does not prove that either key is valid. If a link is incomplete or the tool cannot recognize a parent, reselect both exact forms from the suggestions and run the lookup again. If you erase a required field, fill it before submitting. If you instead enter an unknown name, check the spelling and variant suffix against the roster. In either case, an earlier result is not an answer for the edited pair. Wait for a fresh result; if the tool still has no validated record, leave the offspring unknown rather than guessing from a nearby name or Paldeck number.</p>
+  <p>Already know which child you want? Switch to <strong>Target → Parents</strong> with <a href="${homeTargetUrl(ignis)}">Katress Ignis prefilled</a> or <a href="${homeTargetUrl(noct)}">Wixen Noct prefilled</a>. Confirm the target heading, expand the list with <strong>Show all</strong> if offered, and find both base parents together on one row. Check the gender labels next to the names. If that recipe does not match your Palbox, compare other rows for the same target rather than assuming that reversing the order will make it fit. For a first hatch, skip any pair that already requires the target as a parent.</p>
+  <p>Use the game version shown with the result to decide whether this Palworld Breeding Calculator 1.0 example applies to your save. PalCalc ${escapeHtml(approval.release)} names the edition of the source tables, not a game update. If an egg differs from the lookup, note the two exact variants, their genders and your game version before comparing the records. A later patch needs its own evidence; a mismatch by itself does not show which recipe changed.</p>
+  </section>`
+  };
+}
+
 const plannerUrl = (pal) => `/chain/?target=${encodeURIComponent(pal.slug)}#chain-planner`;
 const guideBody = () => {
   const { ordinary, special, genderPair } = guidePairs || {};
@@ -541,11 +587,13 @@ const guideBody = () => {
   if (productionMode && !confirmsKelpsea) throw new Error("The guide’s Lamball and Nitewing example must produce Kelpsea in both lookups");
   const confirmsVariants = ["Katress Ignis", "Wixen Noct"].every((name) =>
     genderPair?.outcomes.some((row) => row.child === name));
+  if (productionMode && (!confirmsVariants || !ignis || !noct)) throw new Error("The guide requires both verified Katress and Wixen gender assignments and target records");
+  const opening = publishChecks ? guideOpening(genderPair, checksEvidence, ignis, noct) : null;
   const outcomeLine = (row) => `${row.first} (${row.firstGender}) + ${row.second} (${row.secondGender}) → ${row.child}`;
   return prosePage(
     guideHeading,
     "This Palworld breeding guide uses an ordinary pair and a special combination to show when parent genders matter in Palworld 1.0.",
-    `<h2>Which game version does the calculator cover?</h2>
+    `${opening ? `${opening.body}\n\n  ` : ""}<h2>Which game version does the calculator cover?</h2>
   ${productionMode ? `<p>It covers <strong>Palworld ${escapeHtml(dataset.manifest.gameVersion)}</strong>. The calculator uses a roster and breeding tables normalized from <a href="/data-sources/">PalCalc v1.22.0</a>. That release number identifies the upstream data source, not a Palworld patch. Results may differ on later game versions.</p>` : fixtureMode ? `<p class="notice">This preview uses synthetic records and does not establish game-version coverage.</p>` : `<p>This preview uses candidate data for Palworld ${escapeHtml(dataset.manifest.gameVersion)}. Its source revision is <code>${escapeHtml(dataset.manifest.sourceRevision)}</code>, not the game version.</p>`}
 
   <h2>Check Lamball + Nitewing → Kelpsea</h2>
@@ -583,7 +631,8 @@ const guideBody = () => {
     <li><strong>Check the source revision.</strong> Compare the dataset version, generated date and verification status with <a href="/data-sources/">Data Sources</a>. Review the known gaps. Agreement between source tables does not mean every pair was tested in-game.</li>
   </ol>
   <p><strong>No validated result</strong> means the active data cannot provide an answer for that selection. Check whether both parents are breedable and available in the roster rather than substituting an estimated child.</p>
-  <h3>Breeding calculator questions</h3>${faqDetails(guideFaq)}`
+  <h3>Breeding calculator questions</h3>${faqDetails(guideFaq)}`,
+    opening?.lead
   );
 };
 
