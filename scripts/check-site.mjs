@@ -269,6 +269,7 @@ if (production) {
   requiredLinks.get("/combos/").push(anubisPath);
   requiredLinks.set(anubisPath, ["/", ...guides, "/data-sources/"]);
   requiredLinks.get("/palcalc/").push(checksPath);
+  requiredLinks.set("/guide/", [...guides, checksPath]);
   requiredLinks.set(checksPath, ["/", ...guides, "/data-sources/"]);
 }
 function linkProblem(links, destination, unique = false) {
@@ -316,14 +317,14 @@ for (const route of ["/", "/guide/", "/chain/", "/combos/", ...guides]) {
 }
 if (sitemapLocations.some((url) => new URL(url, origin).search || new URL(url, origin).hash)) errors.push("sitemap must not include calculator selection URLs");
 
-// Only the reviewed PalCalc article may introduce this page. Count links in
-// shared chrome too, but require the one allowed entry in editorial content.
+// Only the PalCalc article and breeding guide may introduce the checks page.
+// Count shared chrome too, but require each entry in editorial content.
 for (const [route, page] of pages) {
   const entries = bodyLinks(page.html).filter((href) => {
     const url = new URL(href, origin);
     return url.origin === origin && url.pathname === checksPath;
   });
-  const expected = production && route === "/palcalc/" ? 1 : 0;
+  const expected = production && ["/palcalc/", "/guide/"].includes(route) ? 1 : 0;
   if (entries.length !== expected || entries.some((href) => href !== checksPath)
     || (expected && page.links.filter((href) => href === checksPath).length !== 1)) {
     errors.push(`${route}: expected ${expected} clean contextual entry to ${checksPath}; no shared or frozen-page shortcuts`);
@@ -649,7 +650,12 @@ if (production && home && guide && chain && breedingGuide) {
   const specialIndex = dataset.specialCombinations || [];
   const indexedSpecial = (row) => specialIndex.some((special) => anyOrder(special, row.parentAId, row.parentBId));
   const [ordinary, special] = pairLinks(breedingGuide).map(pairRows);
-  const workedUrls = bodyLinks(worked).map((href) => new URL(href, origin));
+  const workedLinks = bodyLinks(worked);
+  const ordinaryLinks = bodyLinks(worked.match(/<p\b[^>]*>[\s\S]*?<\/p>/i)?.[0] || "");
+  if (ordinaryLinks.length !== 2 || ordinaryLinks[0] !== workedLinks[0] || ordinaryLinks[1] !== checksPath) {
+    errors.push(`/guide/: expected the prefilled Lamball + Nitewing calculator link and ${checksPath} in the same ordinary-pair paragraph`);
+  }
+  const workedUrls = workedLinks.filter((href) => href !== checksPath).map((href) => new URL(href, origin));
   const [forwardLookup, reverseLookup] = workedUrls;
   const kelpseaTargets = exampleUrls(breedingGuide).filter((url) => bySlug.get(url.searchParams.get("target"))?.name === "Kelpsea");
   const kelpsea = bySlug.get(reverseLookup?.searchParams.get("target"));
